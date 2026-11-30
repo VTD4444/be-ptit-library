@@ -23,6 +23,7 @@ import vn.edu.ptit.library.recommendation.dto.RecommendationItemDto;
 import vn.edu.ptit.library.recommendation.entity.RecommendationCache;
 import vn.edu.ptit.library.recommendation.repository.InteractionLogRepository;
 import vn.edu.ptit.library.recommendation.repository.RecommendationCacheRepository;
+import vn.edu.ptit.library.recommendation.service.PopularFallbackService;
 import vn.edu.ptit.library.recommendation.service.RecommendationService;
 import vn.edu.ptit.library.user.entity.UserProfile;
 import vn.edu.ptit.library.user.repository.UserProfileRepository;
@@ -55,6 +56,7 @@ public class RecommendationServiceImpl implements RecommendationService {
     private final PhysicalCopyRepository physicalCopyRepository;
     private final DigitalCopyRepository digitalCopyRepository;
     private final PythonWorkerClient pythonWorkerClient;
+    private final PopularFallbackService popularFallbackService;
 
     @Value("${app.recommendation.ease-model-version:ease-v1}")
     private String easeModelVersion;
@@ -68,7 +70,7 @@ public class RecommendationServiceImpl implements RecommendationService {
     @Value("${app.recommendation.ease-cache-ttl-hours:24}")
     private int easeCacheTtlHours;
 
-    @Value("${app.recommendation.ease-only-available:false}")
+    @Value("${app.recommendation.ease-only-available:true}")
     private boolean easeOnlyAvailable;
 
     @Override
@@ -91,21 +93,28 @@ public class RecommendationServiceImpl implements RecommendationService {
                             .onlyAvailable(easeOnlyAvailable)
                             .build());
             if (online != null && online.isModelReady()) {
-                if (!online.isPersonalizationEnabled() || online.getItems() == null || online.getItems().isEmpty()) {
+                if (!online.isPersonalizationEnabled()) {
                     return List.of();
                 }
-                List<ScoredEntry> entries = online.getItems().stream()
-                        .map(it -> new ScoredEntry(it.getDocumentId(), it.getScore(), it.getRank(),
-                                it.getReason(), it.getRecModelVersion()))
-                        .toList();
-                return enrichEntries(entries);
+                if (online.getItems() != null && !online.getItems().isEmpty()) {
+                    List<ScoredEntry> entries = online.getItems().stream()
+                            .map(it -> new ScoredEntry(it.getDocumentId(), it.getScore(), it.getRank(),
+                                    it.getReason(), it.getRecModelVersion()))
+                            .toList();
+                    return enrichEntries(entries);
+                }
+                return enrichFallbackEntries(popularFallbackService.getPopularFallback(userId, safeLimit));
             }
         } catch (RuntimeException ex) {
             log.warn("Fallback ve recommendations_cache cho user {} do Python Worker loi/chua san sang: {}",
                     userId, ex.getMessage());
         }
 
-        return loadSnapshotFallback(userId, safeLimit);
+        List<RecommendationItemDto> cachedItems = loadSnapshotFallback(userId, safeLimit);
+        if (!cachedItems.isEmpty()) {
+            return cachedItems;
+        }
+        return enrichFallbackEntries(popularFallbackService.getPopularFallback(userId, safeLimit));
     }
 
     @Override
@@ -161,6 +170,15 @@ public class RecommendationServiceImpl implements RecommendationService {
             }
         }
         return enrichEntries(entries);
+    }
+
+    private List<RecommendationItemDto> enrichFallbackEntries(List<PopularFallbackService.FallbackEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        return enrichEntries(entries.stream()
+                .map(it -> new ScoredEntry(it.documentId(), it.score(), it.rank(), it.reason(), it.modelVersion()))
+                .toList());
     }
 
     private List<RecommendationItemDto> enrichEntries(List<ScoredEntry> entries) {

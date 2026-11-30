@@ -80,4 +80,4 @@ app:
     ease-lambda: ${REC_EASE_LAMBDA:500.0}
     ease-cache-top-k: ${REC_EASE_CACHE_TOP_K:20}
     ease-cache-ttl-hours: ${REC_EASE_CACHE_TTL_HOURS:24}
-    ease-only-available: ${REC_EASE_ONLY_AVAILABLE:false}
+    ease-only-available: ${REC_EASE_ONLY_AVAILABLE:true}

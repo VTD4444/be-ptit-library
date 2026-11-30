@@ -24,6 +24,16 @@ public interface DocumentSimilarityRepository extends JpaRepository<DocumentSimi
               AND s.id.modelVersion = :modelVersion
               AND s.simScore >= :minScore
               AND b.deletedAt IS NULL
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM PhysicalCopy pc
+                      WHERE pc.document.id = b.id AND pc.status = 'AVAILABLE'
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM DigitalCopy dc
+                      WHERE dc.document.id = b.id AND dc.isCurrent = true AND dc.processingStatus = 'INDEXED'
+                  )
+              )
             ORDER BY s.simScore DESC
             """)
     List<DocumentSimilarity> findSimilarDocuments(
