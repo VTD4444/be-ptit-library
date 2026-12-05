@@ -11,6 +11,8 @@ import vn.edu.ptit.library.catalog.entity.PhysicalCopy;
 import vn.edu.ptit.library.catalog.repository.PhysicalCopyRepository;
 import vn.edu.ptit.library.catalog.service.CatalogService;
 import vn.edu.ptit.library.catalog.service.PhysicalCopyService;
+import vn.edu.ptit.library.circulation.entity.Circulation;
+import vn.edu.ptit.library.circulation.entity.HoldQueue;
 import vn.edu.ptit.library.circulation.repository.CirculationRepository;
 import vn.edu.ptit.library.circulation.repository.HoldQueueRepository;
 import vn.edu.ptit.library.common.enums.HoldStatus;
@@ -19,7 +21,10 @@ import vn.edu.ptit.library.common.exception.AppException;
 import vn.edu.ptit.library.common.exception.ErrorCode;
 
 import java.time.OffsetDateTime;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -41,9 +46,33 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
     public List<PhysicalCopyDto> getCopiesByDocument(UUID documentId) {
         catalogService.getDocumentEntityOrThrow(documentId);
 
-        return physicalCopyRepository.findByDocumentId(documentId)
+        List<PhysicalCopy> copies = physicalCopyRepository.findByDocumentId(documentId)
                 .stream()
-                .map(this::toDto)
+                .sorted(Comparator.comparing(
+                        PhysicalCopy::getBarcode,
+                        Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .toList();
+        if (copies.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> copyIds = copies.stream().map(PhysicalCopy::getId).toList();
+        Map<UUID, Circulation> activeLoansByCopyId = new HashMap<>();
+        for (Circulation loan : circulationRepository.findActiveLoansByPhysicalCopyIds(copyIds)) {
+            if (loan.getPhysicalCopy() != null) {
+                activeLoansByCopyId.putIfAbsent(loan.getPhysicalCopy().getId(), loan);
+            }
+        }
+
+        Map<UUID, HoldQueue> readyHoldsByCopyId = new HashMap<>();
+        for (HoldQueue hold : holdQueueRepository.findReadyHoldsByPhysicalCopyIds(copyIds)) {
+            if (hold.getPhysicalCopy() != null) {
+                readyHoldsByCopyId.putIfAbsent(hold.getPhysicalCopy().getId(), hold);
+            }
+        }
+
+        return copies.stream()
+                .map(copy -> toDto(copy, activeLoansByCopyId.get(copy.getId()), readyHoldsByCopyId.get(copy.getId())))
                 .toList();
     }
 
@@ -137,7 +166,11 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
     }
 
     private PhysicalCopyDto toDto(PhysicalCopy copy) {
-        return PhysicalCopyDto.builder()
+        return toDto(copy, null, null);
+    }
+
+    private PhysicalCopyDto toDto(PhysicalCopy copy, Circulation activeLoan, HoldQueue readyHold) {
+        PhysicalCopyDto.PhysicalCopyDtoBuilder builder = PhysicalCopyDto.builder()
                 .id(copy.getId())
                 .documentId(copy.getDocument().getId())
                 .barcode(copy.getBarcode())
@@ -146,7 +179,22 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
                 .status(copy.getStatus())
                 .condition(copy.getCondition())
                 .accessionDate(copy.getAccessionDate())
-                .lastInventoryDate(copy.getLastInventoryDate())
-                .build();
+                .lastInventoryDate(copy.getLastInventoryDate());
+
+        if (activeLoan != null && activeLoan.getUser() != null) {
+            builder.currentBorrowerId(activeLoan.getUser().getId())
+                    .currentBorrowerCode(activeLoan.getUser().getUserCode())
+                    .currentBorrowerName(activeLoan.getUser().getFullName())
+                    .currentBorrowDate(activeLoan.getBorrowDate())
+                    .currentDueDate(activeLoan.getDueDate());
+        }
+
+        if (readyHold != null && readyHold.getUser() != null) {
+            builder.reservedForCode(readyHold.getUser().getUserCode())
+                    .reservedForName(readyHold.getUser().getFullName())
+                    .reservationDeadline(readyHold.getPickupDeadline());
+        }
+
+        return builder.build();
     }
 }

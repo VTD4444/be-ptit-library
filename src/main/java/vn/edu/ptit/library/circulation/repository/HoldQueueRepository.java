@@ -29,6 +29,9 @@ public interface HoldQueueRepository extends JpaRepository<HoldQueue, Long> {
 
     Optional<HoldQueue> findByPhysicalCopyIdAndStatus(UUID physicalCopyId, String status);
 
+    @Query("SELECT h FROM HoldQueue h JOIN FETCH h.user JOIN FETCH h.physicalCopy WHERE h.physicalCopy.id IN :copyIds AND h.status = 'READY_FOR_PICKUP'")
+    List<HoldQueue> findReadyHoldsByPhysicalCopyIds(@Param("copyIds") Collection<UUID> copyIds);
+
     Page<HoldQueue> findByUserId(UUID userId, Pageable pageable);
 
     @Query("SELECT h FROM HoldQueue h JOIN FETCH h.document LEFT JOIN FETCH h.physicalCopy "

@@ -38,4 +38,10 @@ public interface CirculationFineRepository extends JpaRepository<CirculationFine
 
     @Query("SELECT f.circulation.id, COALESCE(SUM(f.fineAmount), 0) FROM CirculationFine f WHERE f.circulation.id IN :circulationIds GROUP BY f.circulation.id")
     List<Object[]> sumFineAmountsByCirculationIds(@Param("circulationIds") Collection<Long> circulationIds);
+
+    @Query("SELECT f FROM CirculationFine f "
+            + "JOIN FETCH f.circulation c "
+            + "LEFT JOIN FETCH f.penaltyType "
+            + "WHERE c.id IN :circulationIds ORDER BY f.id ASC")
+    List<CirculationFine> findByCirculationIdInWithDetails(@Param("circulationIds") Collection<Long> circulationIds);
 }

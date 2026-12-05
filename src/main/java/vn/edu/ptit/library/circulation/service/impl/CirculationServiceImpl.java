@@ -31,6 +31,7 @@ import vn.edu.ptit.library.circulation.dto.HoldResponseDto;
 import vn.edu.ptit.library.circulation.dto.MyHoldItemDto;
 import vn.edu.ptit.library.circulation.dto.RenewRequestDto;
 import vn.edu.ptit.library.circulation.dto.RenewResponseDto;
+import vn.edu.ptit.library.circulation.dto.ReturnFineRequestDto;
 import vn.edu.ptit.library.circulation.dto.ReturnRequestDto;
 import vn.edu.ptit.library.circulation.dto.ReturnResponseDto;
 import vn.edu.ptit.library.circulation.dto.UserFinesSummaryDto;
@@ -41,6 +42,7 @@ import vn.edu.ptit.library.circulation.entity.LoanPolicy;
 import vn.edu.ptit.library.circulation.entity.PenaltyType;
 import vn.edu.ptit.library.circulation.repository.CirculationFineRepository;
 import vn.edu.ptit.library.circulation.repository.CirculationRepository;
+import vn.edu.ptit.library.circulation.repository.CirculationSpecification;
 import vn.edu.ptit.library.circulation.repository.HoldQueueRepository;
 import vn.edu.ptit.library.circulation.repository.LoanPolicyRepository;
 import vn.edu.ptit.library.circulation.repository.PenaltyTypeRepository;
@@ -60,10 +62,13 @@ import vn.edu.ptit.library.security.CustomUserDetails;
 import vn.edu.ptit.library.user.entity.User;
 import vn.edu.ptit.library.user.repository.UserRepository;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -138,12 +143,24 @@ public class CirculationServiceImpl implements CirculationService {
             }
         }
 
+        Set<UUID> batchDocumentIds = new HashSet<>();
+
         for (String barcode : uniqueBarcodes) {
             PhysicalCopy copy = physicalCopyRepository.findByBarcode(barcode)
                     .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND,
                             "Không tìm thấy cuốn sách với mã vạch: " + barcode));
 
             Document document = copy.getDocument();
+
+            if (!batchDocumentIds.add(document.getId())) {
+                throw new AppException(ErrorCode.ALREADY_BORROWING_DOCUMENT,
+                        "Không thể mượn cùng lúc 2 bản của cùng một đầu sách: " + document.getTitle());
+            }
+
+            if (circulationRepository.isUserCurrentlyBorrowingDocument(user.getId(), document.getId())) {
+                throw new AppException(ErrorCode.ALREADY_BORROWING_DOCUMENT,
+                        "Bạn đọc hiện đang mượn một bản của đầu sách \"" + document.getTitle() + "\"");
+            }
 
             // Kiem tra trang thai sach vat ly (AVAILABLE hoac RESERVED cho chinh ban doc nay)
             if (PhysicalCopyStatus.RESERVED.name().equalsIgnoreCase(copy.getStatus())) {
@@ -276,96 +293,171 @@ public class CirculationServiceImpl implements CirculationService {
             totalFineAmount += amount;
         }
 
-        // 2. Phat hu hong hoac mat sach (neu co)
+        // 2. Xu ly cac khoan phat vi pham / hu hong / mat sach / phat them
         BookReturnCondition condition = request.getCondition() != null
                 ? request.getCondition()
                 : BookReturnCondition.NORMAL;
+        BookReturnCondition effectiveCondition = condition;
 
-        if (condition == BookReturnCondition.DAMAGED) {
-            PenaltyType damagedPenalty = getOrCreatePenaltyType(
-                    "DAMAGED", "Phạt làm rách hoặc hư hỏng sách", "Cuốn", 50000L);
-            long unitPrice = damagedPenalty.getUnitPrice() != null ? damagedPenalty.getUnitPrice() : 50000L;
+        boolean hasStructuredFines = request.getFines() != null && !request.getFines().isEmpty();
+        if (hasStructuredFines) {
+            for (ReturnFineRequestDto fineReq : request.getFines()) {
+                if (fineReq == null) {
+                    continue;
+                }
+                if (fineReq.getPenaltyTypeId() != null) {
+                    PenaltyType penaltyType = penaltyTypeRepository.findById(fineReq.getPenaltyTypeId())
+                            .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
+                                    "Không tìm thấy loại hình phạt với ID: " + fineReq.getPenaltyTypeId()));
 
-            CirculationFine fine = CirculationFine.builder()
-                    .circulation(circulation)
-                    .penaltyType(damagedPenalty)
-                    .quantity(1)
-                    .fineAmount(unitPrice)
-                    .status(FineStatus.UNPAID.name())
-                    .note(StringUtils.hasText(request.getReturnNote())
-                            ? request.getReturnNote()
-                            : "Sách bị rách/hư hỏng khi trả")
-                    .build();
+                    if ("OVERDUE".equalsIgnoreCase(penaltyType.getCode()) && overdueDays > 0) {
+                        continue;
+                    }
 
-            CirculationFine savedFine = circulationFineRepository.save(fine);
-            generatedFines.add(toFineItemDto(savedFine, copy.getBarcode(), document.getTitle()));
-            totalFineAmount += unitPrice;
-        } else if (condition == BookReturnCondition.LOST) {
-            PenaltyType lostPenalty = getOrCreatePenaltyType(
-                    "LOST", "Phạt làm mất sách", "Cuốn", 200000L);
-            long unitPrice = lostPenalty.getUnitPrice() != null ? lostPenalty.getUnitPrice() : 200000L;
+                    if ("LOST".equalsIgnoreCase(penaltyType.getCode())) {
+                        effectiveCondition = BookReturnCondition.LOST;
+                    } else if ("DAMAGED".equalsIgnoreCase(penaltyType.getCode())
+                            && effectiveCondition != BookReturnCondition.LOST) {
+                        effectiveCondition = BookReturnCondition.DAMAGED;
+                    }
 
-            CirculationFine fine = CirculationFine.builder()
-                    .circulation(circulation)
-                    .penaltyType(lostPenalty)
-                    .quantity(1)
-                    .fineAmount(unitPrice)
-                    .status(FineStatus.UNPAID.name())
-                    .note(StringUtils.hasText(request.getReturnNote())
-                            ? request.getReturnNote()
-                            : "Làm mất sách")
-                    .build();
+                    int qty = (fineReq.getQuantity() != null && fineReq.getQuantity() > 0) ? fineReq.getQuantity() : 1;
+                    long unitPrice = penaltyType.getUnitPrice() != null ? penaltyType.getUnitPrice() : 0L;
+                    long amount = unitPrice > 0
+                            ? unitPrice * qty
+                            : (fineReq.getCustomAmount() != null && fineReq.getCustomAmount() > 0 ? fineReq.getCustomAmount() : 0L);
 
-            CirculationFine savedFine = circulationFineRepository.save(fine);
-            generatedFines.add(toFineItemDto(savedFine, copy.getBarcode(), document.getTitle()));
-            totalFineAmount += unitPrice;
-        }
+                    if (amount > 0) {
+                        String fineNote = StringUtils.hasText(fineReq.getNote())
+                                ? fineReq.getNote().trim()
+                                : penaltyType.getName();
 
-        // 2b. Phat bo sung tai quay (neu thu thu nhap them)
-        boolean hasAdditionalFine = (request.getAdditionalFineAmount() != null && request.getAdditionalFineAmount() > 0)
-                || request.getAdditionalPenaltyTypeId() != null;
-        if (hasAdditionalFine) {
-            PenaltyType additionalPenalty;
-            if (request.getAdditionalPenaltyTypeId() != null) {
-                additionalPenalty = penaltyTypeRepository.findById(request.getAdditionalPenaltyTypeId())
-                        .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
-                                "Không tìm thấy loại hình phạt bổ sung với ID: " + request.getAdditionalPenaltyTypeId()));
-            } else {
-                additionalPenalty = getOrCreatePenaltyType(
-                        "OTHER", "Phạt bổ sung tại quầy", "Lần", 0L);
+                        CirculationFine fine = CirculationFine.builder()
+                                .circulation(circulation)
+                                .penaltyType(penaltyType)
+                                .quantity(qty)
+                                .fineAmount(amount)
+                                .status(FineStatus.UNPAID.name())
+                                .note(fineNote)
+                                .build();
+
+                        CirculationFine savedFine = circulationFineRepository.save(fine);
+                        generatedFines.add(toFineItemDto(savedFine, copy.getBarcode(), document.getTitle()));
+                        totalFineAmount += amount;
+                    }
+                } else {
+                    long customAmount = fineReq.getCustomAmount() != null ? fineReq.getCustomAmount() : 0L;
+                    if (customAmount > 0) {
+                        PenaltyType otherPenalty = getOrCreatePenaltyType(
+                                "OTHER", "Phạt thêm tại quầy", "Lần", 0L);
+                        String fineNote = StringUtils.hasText(fineReq.getNote())
+                                ? fineReq.getNote().trim()
+                                : (StringUtils.hasText(request.getReturnNote())
+                                        ? request.getReturnNote().trim()
+                                        : otherPenalty.getName());
+
+                        CirculationFine extraFine = CirculationFine.builder()
+                                .circulation(circulation)
+                                .penaltyType(otherPenalty)
+                                .quantity(1)
+                                .fineAmount(customAmount)
+                                .status(FineStatus.UNPAID.name())
+                                .note(fineNote)
+                                .build();
+
+                        CirculationFine savedExtra = circulationFineRepository.save(extraFine);
+                        generatedFines.add(toFineItemDto(savedExtra, copy.getBarcode(), document.getTitle()));
+                        totalFineAmount += customAmount;
+                    }
+                }
             }
+        } else {
+            if (condition == BookReturnCondition.DAMAGED) {
+                PenaltyType damagedPenalty = getOrCreatePenaltyType(
+                        "DAMAGED", "Phạt làm rách hoặc hư hỏng sách", "Cuốn", 50000L);
+                long unitPrice = damagedPenalty.getUnitPrice() != null ? damagedPenalty.getUnitPrice() : 50000L;
 
-            long additionalAmount = (request.getAdditionalFineAmount() != null && request.getAdditionalFineAmount() > 0)
-                    ? request.getAdditionalFineAmount()
-                    : (additionalPenalty.getUnitPrice() != null ? additionalPenalty.getUnitPrice() : 0L);
-
-            if (additionalAmount > 0) {
-                String fineNote = StringUtils.hasText(request.getAdditionalFineNote())
-                        ? request.getAdditionalFineNote().trim()
-                        : (StringUtils.hasText(request.getReturnNote())
-                                ? request.getReturnNote().trim()
-                                : additionalPenalty.getName());
-
-                CirculationFine extraFine = CirculationFine.builder()
+                CirculationFine fine = CirculationFine.builder()
                         .circulation(circulation)
-                        .penaltyType(additionalPenalty)
+                        .penaltyType(damagedPenalty)
                         .quantity(1)
-                        .fineAmount(additionalAmount)
+                        .fineAmount(unitPrice)
                         .status(FineStatus.UNPAID.name())
-                        .note(fineNote)
+                        .note(StringUtils.hasText(request.getReturnNote())
+                                ? request.getReturnNote()
+                                : "Sách bị rách/hư hỏng khi trả")
                         .build();
 
-                CirculationFine savedExtraFine = circulationFineRepository.save(extraFine);
-                generatedFines.add(toFineItemDto(savedExtraFine, copy.getBarcode(), document.getTitle()));
-                totalFineAmount += additionalAmount;
+                CirculationFine savedFine = circulationFineRepository.save(fine);
+                generatedFines.add(toFineItemDto(savedFine, copy.getBarcode(), document.getTitle()));
+                totalFineAmount += unitPrice;
+            } else if (condition == BookReturnCondition.LOST) {
+                PenaltyType lostPenalty = getOrCreatePenaltyType(
+                        "LOST", "Phạt làm mất sách", "Cuốn", 200000L);
+                long unitPrice = lostPenalty.getUnitPrice() != null ? lostPenalty.getUnitPrice() : 200000L;
+
+                CirculationFine fine = CirculationFine.builder()
+                        .circulation(circulation)
+                        .penaltyType(lostPenalty)
+                        .quantity(1)
+                        .fineAmount(unitPrice)
+                        .status(FineStatus.UNPAID.name())
+                        .note(StringUtils.hasText(request.getReturnNote())
+                                ? request.getReturnNote()
+                                : "Làm mất sách")
+                        .build();
+
+                CirculationFine savedFine = circulationFineRepository.save(fine);
+                generatedFines.add(toFineItemDto(savedFine, copy.getBarcode(), document.getTitle()));
+                totalFineAmount += unitPrice;
+            }
+
+            // 2b. Phat bo sung tai quay (tuong thich nguoc voi API cu)
+            boolean hasAdditionalFine = (request.getAdditionalFineAmount() != null && request.getAdditionalFineAmount() > 0)
+                    || request.getAdditionalPenaltyTypeId() != null;
+            if (hasAdditionalFine) {
+                PenaltyType additionalPenalty;
+                if (request.getAdditionalPenaltyTypeId() != null) {
+                    additionalPenalty = penaltyTypeRepository.findById(request.getAdditionalPenaltyTypeId())
+                            .orElseThrow(() -> new AppException(ErrorCode.RESOURCE_NOT_FOUND,
+                                    "Không tìm thấy loại hình phạt bổ sung với ID: " + request.getAdditionalPenaltyTypeId()));
+                } else {
+                    additionalPenalty = getOrCreatePenaltyType(
+                            "OTHER", "Phạt bổ sung tại quầy", "Lần", 0L);
+                }
+
+                long additionalAmount = (request.getAdditionalFineAmount() != null && request.getAdditionalFineAmount() > 0)
+                        ? request.getAdditionalFineAmount()
+                        : (additionalPenalty.getUnitPrice() != null ? additionalPenalty.getUnitPrice() : 0L);
+
+                if (additionalAmount > 0) {
+                    String fineNote = StringUtils.hasText(request.getAdditionalFineNote())
+                            ? request.getAdditionalFineNote().trim()
+                            : (StringUtils.hasText(request.getReturnNote())
+                                    ? request.getReturnNote().trim()
+                                    : additionalPenalty.getName());
+
+                    CirculationFine extraFine = CirculationFine.builder()
+                            .circulation(circulation)
+                            .penaltyType(additionalPenalty)
+                            .quantity(1)
+                            .fineAmount(additionalAmount)
+                            .status(FineStatus.UNPAID.name())
+                            .note(fineNote)
+                            .build();
+
+                    CirculationFine savedExtraFine = circulationFineRepository.save(extraFine);
+                    generatedFines.add(toFineItemDto(savedExtraFine, copy.getBarcode(), document.getTitle()));
+                    totalFineAmount += additionalAmount;
+                }
             }
         }
 
         // 3. Cap nhat trang thai ban sach & kiem tra hang cho dat truoc (HoldQueue)
         String assignedHoldUserCode = null;
-        if (condition == BookReturnCondition.LOST) {
+        if (effectiveCondition == BookReturnCondition.LOST) {
             copy.setStatus(PhysicalCopyStatus.LOST.name());
-        } else if (condition == BookReturnCondition.DAMAGED) {
+        } else if (effectiveCondition == BookReturnCondition.DAMAGED) {
             copy.setStatus(PhysicalCopyStatus.DAMAGED.name());
         } else {
             Optional<HoldQueue> waitingHoldOpt = holdQueueRepository
@@ -527,8 +619,15 @@ public class CirculationServiceImpl implements CirculationService {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<CirculationHistoryItemDto> getMyCirculationHistory(String status, PaginationRequest request) {
+        return getMyCirculationHistory(status, null, null, request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<CirculationHistoryItemDto> getMyCirculationHistory(
+            String status, LocalDate fromDate, LocalDate toDate, PaginationRequest request) {
         UUID currentUserId = SecurityUtils.getCurrentUserIdOrThrow();
-        return getCirculationHistoryForUser(currentUserId, status, request);
+        return getCirculationHistoryForUser(currentUserId, status, fromDate, toDate, request);
     }
 
     @Override
@@ -537,25 +636,35 @@ public class CirculationServiceImpl implements CirculationService {
         if (!userRepository.existsById(userId)) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
         }
-        return getCirculationHistoryForUser(userId, status, request);
+        return getCirculationHistoryForUser(userId, status, null, null, request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<CirculationHistoryItemDto> searchCirculationRecords(
+            String keyword, String status, LocalDate fromDate, LocalDate toDate, PaginationRequest request) {
+        Pageable pageable = buildCirculationPageable(request);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime startDateTime = toStartOfDay(fromDate);
+        OffsetDateTime endDateTime = toEndOfDay(toDate);
+
+        Page<Circulation> page = circulationRepository.findAll(
+                CirculationSpecification.filter(null, keyword, status, startDateTime, endDateTime, now),
+                pageable);
+        return mapCirculationPage(page, now);
     }
 
     private PageResponse<CirculationHistoryItemDto> getCirculationHistoryForUser(
-            UUID userId, String status, PaginationRequest request) {
-        // Bang circulation su dung cot borrowDate thay vi createdAt
-        String sortBy = request.getSortBy();
-        if (!StringUtils.hasText(sortBy) || "createdAt".equalsIgnoreCase(sortBy)) {
-            sortBy = "borrowDate";
-        }
-        Sort sort = "asc".equalsIgnoreCase(request.getSortDir())
-                ? Sort.by(sortBy).ascending()
-                : Sort.by(sortBy).descending();
-        Pageable pageable = PageRequest.of(request.getPage(), request.getSize(), sort);
-
-        Page<Circulation> page;
+            UUID userId, String status, LocalDate fromDate, LocalDate toDate, PaginationRequest request) {
+        Pageable pageable = buildCirculationPageable(request);
         OffsetDateTime now = OffsetDateTime.now();
+        Page<Circulation> page;
 
-        if ("BORROWING".equalsIgnoreCase(status)) {
+        if (fromDate != null || toDate != null) {
+            page = circulationRepository.findAll(
+                    CirculationSpecification.filter(userId, null, status, toStartOfDay(fromDate), toEndOfDay(toDate), now),
+                    pageable);
+        } else if ("BORROWING".equalsIgnoreCase(status)) {
             page = circulationRepository.findByUserIdAndReturnDateIsNull(userId, pageable);
         } else if ("RETURNED".equalsIgnoreCase(status)) {
             page = circulationRepository.findByUserIdAndReturnDateIsNotNull(userId, pageable);
@@ -565,6 +674,36 @@ public class CirculationServiceImpl implements CirculationService {
             page = circulationRepository.findByUserId(userId, pageable);
         }
 
+        return mapCirculationPage(page, now);
+    }
+
+    private Pageable buildCirculationPageable(PaginationRequest request) {
+        // Bang circulation su dung cot borrowDate thay vi createdAt
+        String sortBy = request.getSortBy();
+        if (!StringUtils.hasText(sortBy) || "createdAt".equalsIgnoreCase(sortBy)) {
+            sortBy = "borrowDate";
+        }
+        Sort sort = "asc".equalsIgnoreCase(request.getSortDir())
+                ? Sort.by(sortBy).ascending()
+                : Sort.by(sortBy).descending();
+        return PageRequest.of(request.getPage(), request.getSize(), sort);
+    }
+
+    private OffsetDateTime toStartOfDay(LocalDate date) {
+        if (date == null) {
+            return null;
+        }
+        return date.atStartOfDay(ZoneId.systemDefault()).toOffsetDateTime();
+    }
+
+    private OffsetDateTime toEndOfDay(LocalDate date) {
+        if (date == null) {
+            return null;
+        }
+        return date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toOffsetDateTime().minusNanos(1);
+    }
+
+    private PageResponse<CirculationHistoryItemDto> mapCirculationPage(Page<Circulation> page, OffsetDateTime now) {
         List<Circulation> loans = page.getContent();
         if (loans.isEmpty()) {
             return PageResponse.from(page, c -> null);
@@ -573,18 +712,20 @@ public class CirculationServiceImpl implements CirculationService {
         List<Long> circulationIds = loans.stream()
                 .map(Circulation::getId)
                 .toList();
-        Map<Long, Long> finesByCirculationId = new HashMap<>();
-        for (Object[] row : circulationFineRepository.sumFineAmountsByCirculationIds(circulationIds)) {
-            if (row[0] != null) {
-                Long circId = ((Number) row[0]).longValue();
-                Long total = row[1] != null ? ((Number) row[1]).longValue() : 0L;
-                finesByCirculationId.put(circId, total);
+
+        Map<Long, List<CirculationFine>> fineEntitiesByCirculationId = new HashMap<>();
+        for (CirculationFine fine : circulationFineRepository.findByCirculationIdInWithDetails(circulationIds)) {
+            if (fine.getCirculation() != null && fine.getCirculation().getId() != null) {
+                fineEntitiesByCirculationId
+                        .computeIfAbsent(fine.getCirculation().getId(), k -> new ArrayList<>())
+                        .add(fine);
             }
         }
 
         return PageResponse.from(page, c -> {
             PhysicalCopy copy = c.getPhysicalCopy();
             Document doc = copy.getDocument();
+            User borrower = c.getUser();
 
             String loanStatus;
             if (c.getReturnDate() != null) {
@@ -597,7 +738,13 @@ public class CirculationServiceImpl implements CirculationService {
                         : "BORROWING";
             }
 
-            long fineSum = finesByCirculationId.getOrDefault(c.getId(), 0L);
+            List<CirculationFine> fineEntities = fineEntitiesByCirculationId.getOrDefault(c.getId(), List.of());
+            List<FineItemDto> fineDtos = fineEntities.stream()
+                    .map(f -> toFineItemDto(f, copy.getBarcode(), doc.getTitle()))
+                    .toList();
+            long fineSum = fineEntities.stream()
+                    .mapToLong(f -> f.getFineAmount() != null ? f.getFineAmount() : 0L)
+                    .sum();
 
             return CirculationHistoryItemDto.builder()
                     .circulationId(c.getId())
@@ -606,12 +753,19 @@ public class CirculationServiceImpl implements CirculationService {
                     .barcode(copy.getBarcode())
                     .callNumber(copy.getCallNumber())
                     .shelfLocation(copy.getShelfLocation())
+                    .userId(borrower != null ? borrower.getId() : null)
+                    .userCode(borrower != null ? borrower.getUserCode() : null)
+                    .userFullName(borrower != null ? borrower.getFullName() : null)
+                    .userEmail(borrower != null ? borrower.getEmail() : null)
                     .borrowDate(c.getBorrowDate())
                     .dueDate(c.getDueDate())
                     .returnDate(c.getReturnDate())
+                    .borrowNote(c.getBorrowNote())
+                    .returnNote(c.getReturnNote())
                     .renewalsCount(c.getRenewalsCount() != null ? c.getRenewalsCount() : 0)
                     .status(loanStatus)
                     .fineAmount(fineSum)
+                    .fines(fineDtos)
                     .build();
         });
     }

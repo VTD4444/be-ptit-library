@@ -21,6 +21,7 @@ import vn.edu.ptit.library.circulation.dto.HoldRequestDto;
 import vn.edu.ptit.library.circulation.dto.HoldResponseDto;
 import vn.edu.ptit.library.circulation.dto.RenewRequestDto;
 import vn.edu.ptit.library.circulation.dto.RenewResponseDto;
+import vn.edu.ptit.library.circulation.dto.ReturnFineRequestDto;
 import vn.edu.ptit.library.circulation.dto.ReturnRequestDto;
 import vn.edu.ptit.library.circulation.dto.ReturnResponseDto;
 import vn.edu.ptit.library.circulation.entity.Circulation;
@@ -51,6 +52,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -547,7 +549,7 @@ class CirculationServiceTest {
         when(circulationRepository.findByUserIdAndReturnDateIsNull(
                 org.mockito.ArgumentMatchers.eq(reader.getId()), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(activeLoan)));
-        when(circulationFineRepository.sumFineAmountsByCirculationIds(List.of(260L))).thenReturn(Collections.emptyList());
+        when(circulationFineRepository.findByCirculationIdInWithDetails(List.of(260L))).thenReturn(Collections.emptyList());
 
         vn.edu.ptit.library.common.dto.PaginationRequest pagination =
                 new vn.edu.ptit.library.common.dto.PaginationRequest();
@@ -560,5 +562,168 @@ class CirculationServiceTest {
         assertEquals(260L, result.getItems().get(0).getCirculationId());
         assertEquals("BORROWING", result.getItems().get(0).getStatus());
         assertEquals("893524480001", result.getItems().get(0).getBarcode());
+        assertEquals("B21DCCN001", result.getItems().get(0).getUserCode());
+    }
+
+    @Test
+    void borrowBooks_shouldRejectTwoCopiesOfSameDocumentInOneRequest() {
+        PhysicalCopy copy2 = PhysicalCopy.builder()
+                .id(UUID.randomUUID())
+                .barcode("893524480002")
+                .document(document)
+                .status(PhysicalCopyStatus.AVAILABLE.name())
+                .build();
+
+        when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
+        when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(Collections.emptyList());
+        when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(0L);
+        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findByBarcode("893524480002")).thenReturn(Optional.of(copy2));
+        when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId())).thenReturn(false);
+        when(holdQueueRepository.findByUserIdAndDocumentIdAndStatus(
+                reader.getId(), document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
+        when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK"))
+                .thenReturn(Optional.of(readerPolicy));
+        when(circulationRepository.save(any(Circulation.class))).thenAnswer(inv -> {
+            Circulation c = inv.getArgument(0);
+            c.setId(102L);
+            return c;
+        });
+
+        BorrowRequestDto request = BorrowRequestDto.builder()
+                .userCode("B21DCCN001")
+                .barcodes(List.of("893524480001", "893524480002"))
+                .build();
+
+        vn.edu.ptit.library.common.exception.AppException ex = assertThrows(
+                vn.edu.ptit.library.common.exception.AppException.class,
+                () -> circulationService.borrowBooks(request));
+        assertEquals(vn.edu.ptit.library.common.exception.ErrorCode.ALREADY_BORROWING_DOCUMENT, ex.getErrorCode());
+    }
+
+    @Test
+    void borrowBooks_shouldRejectWhenReaderAlreadyBorrowingSameDocument() {
+        when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
+        when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(Collections.emptyList());
+        when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(1L);
+        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId())).thenReturn(true);
+
+        BorrowRequestDto request = BorrowRequestDto.builder()
+                .userCode("B21DCCN001")
+                .barcodes(List.of("893524480001"))
+                .build();
+
+        vn.edu.ptit.library.common.exception.AppException ex = assertThrows(
+                vn.edu.ptit.library.common.exception.AppException.class,
+                () -> circulationService.borrowBooks(request));
+        assertEquals(vn.edu.ptit.library.common.exception.ErrorCode.ALREADY_BORROWING_DOCUMENT, ex.getErrorCode());
+    }
+
+    @Test
+    void returnBook_withStructuredFines_shouldComputeQuantityTimesUnitPriceAndCustomFine() {
+        copy1.setStatus(PhysicalCopyStatus.BORROWED.name());
+        Circulation activeLoan = Circulation.builder()
+                .id(270L)
+                .user(reader)
+                .physicalCopy(copy1)
+                .borrowDate(OffsetDateTime.now().minusDays(4))
+                .dueDate(OffsetDateTime.now().plusDays(10))
+                .build();
+
+        PenaltyType tornPage = PenaltyType.builder()
+                .id(11L)
+                .code("TORN_PAGE")
+                .name("Rách trang")
+                .unitName("Trang")
+                .unitPrice(10000L)
+                .build();
+        PenaltyType other = PenaltyType.builder()
+                .id(12L)
+                .code("OTHER")
+                .name("Phạt thêm tại quầy")
+                .unitName("Lần")
+                .unitPrice(0L)
+                .build();
+
+        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(circulationRepository.findByPhysicalCopyIdAndReturnDateIsNull(copy1.getId()))
+                .thenReturn(Optional.of(activeLoan));
+        when(penaltyTypeRepository.findById(11L)).thenReturn(Optional.of(tornPage));
+        when(penaltyTypeRepository.findByCode("OTHER")).thenReturn(Optional.of(other));
+        long[] nextId = {400L};
+        when(circulationFineRepository.save(any(CirculationFine.class))).thenAnswer(inv -> {
+            CirculationFine fine = inv.getArgument(0);
+            fine.setId(++nextId[0]);
+            return fine;
+        });
+        when(holdQueueRepository.findFirstByDocumentIdAndStatusOrderByQueuePositionAsc(
+                document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
+
+        ReturnRequestDto request = ReturnRequestDto.builder()
+                .barcode("893524480001")
+                .returnNote("Kiểm tra tại quầy")
+                .fines(List.of(
+                        ReturnFineRequestDto.builder().penaltyTypeId(11L).quantity(3).note("Rách 3 trang cuối").build(),
+                        ReturnFineRequestDto.builder().customAmount(25000L).note("Làm bẩn bìa").build()
+                ))
+                .build();
+
+        ReturnResponseDto response = circulationService.returnBook(request);
+
+        assertEquals(55000L, response.getTotalFineAmount());
+        assertEquals(2, response.getGeneratedFines().size());
+        assertEquals(3, response.getGeneratedFines().get(0).getQuantity());
+        assertEquals(30000L, response.getGeneratedFines().get(0).getFineAmount());
+        assertEquals(25000L, response.getGeneratedFines().get(1).getFineAmount());
+        assertEquals("Làm bẩn bìa", response.getGeneratedFines().get(1).getNote());
+        assertEquals(PhysicalCopyStatus.AVAILABLE.name(), response.getUpdatedCopyStatus());
+    }
+
+    @Test
+    void searchCirculationRecords_shouldReturnBorrowerInfoNotesAndFines() {
+        Circulation returnedLoan = Circulation.builder()
+                .id(280L)
+                .user(reader)
+                .physicalCopy(copy1)
+                .borrowDate(OffsetDateTime.now().minusDays(10))
+                .dueDate(OffsetDateTime.now().minusDays(2))
+                .returnDate(OffsetDateTime.now().minusDays(1))
+                .borrowNote("Mượn ôn thi")
+                .returnNote("Trả hơi nhàu bìa")
+                .renewalsCount(1)
+                .build();
+
+        PenaltyType overduePenalty = PenaltyType.builder()
+                .id(1L).code("OVERDUE").name("Quá hạn").unitName("Ngày").unitPrice(5000L).build();
+        CirculationFine fine = CirculationFine.builder()
+                .id(501L).circulation(returnedLoan).penaltyType(overduePenalty)
+                .quantity(1).fineAmount(5000L).status(FineStatus.PAID.name()).note("Trả muộn 1 ngày").build();
+
+        when(circulationRepository.findAll(
+                any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(returnedLoan)));
+        when(circulationFineRepository.findByCirculationIdInWithDetails(List.of(280L)))
+                .thenReturn(List.of(fine));
+
+        vn.edu.ptit.library.common.dto.PaginationRequest pagination = new vn.edu.ptit.library.common.dto.PaginationRequest();
+        pagination.setPage(0);
+        pagination.setSize(10);
+
+        var page = circulationService.searchCirculationRecords("B21DCCN001", "RETURNED", null, null, pagination);
+
+        assertEquals(1, page.getItems().size());
+        var item = page.getItems().get(0);
+        assertEquals("Nguyen Van A", item.getUserFullName());
+        assertEquals("RETURNED_LATE", item.getStatus());
+        assertEquals("Trả hơi nhàu bìa", item.getReturnNote());
+        assertEquals(1, item.getRenewalsCount());
+        assertEquals(5000L, item.getFineAmount());
+        assertEquals(1, item.getFines().size());
     }
 }

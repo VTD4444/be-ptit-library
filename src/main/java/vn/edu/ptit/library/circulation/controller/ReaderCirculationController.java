@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -18,6 +19,7 @@ import vn.edu.ptit.library.common.dto.ApiResponse;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -32,12 +34,14 @@ public class ReaderCirculationController {
     @PreAuthorize("hasAnyRole('READER', 'LIBRARIAN', 'ADMIN')")
     @Operation(
             summary = "Xem lich su muon/tra ca nhan (Reader)",
-            description = "Ho tro phan trang va loc theo trang thai (BORROWING, RETURNED, OVERDUE)."
+            description = "Ho tro phan trang va loc theo trang thai (BORROWING, RETURNED, OVERDUE) va khoang ngay."
     )
     public ApiResponse<PageResponse<CirculationHistoryItemDto>> getMyCirculationHistory(
             @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "fromDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(value = "toDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @Valid @ModelAttribute PaginationRequest request) {
-        return ApiResponse.success(circulationService.getMyCirculationHistory(status, request));
+        return ApiResponse.success(circulationService.getMyCirculationHistory(status, fromDate, toDate, request));
     }
 
     @GetMapping("/holds")

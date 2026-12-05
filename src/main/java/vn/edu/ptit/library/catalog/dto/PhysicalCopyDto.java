@@ -25,4 +25,14 @@ public class PhysicalCopyDto {
     private String condition;
     private OffsetDateTime accessionDate;
     private OffsetDateTime lastInventoryDate;
+
+    private UUID currentBorrowerId;
+    private String currentBorrowerCode;
+    private String currentBorrowerName;
+    private OffsetDateTime currentBorrowDate;
+    private OffsetDateTime currentDueDate;
+
+    private String reservedForCode;
+    private String reservedForName;
+    private OffsetDateTime reservationDeadline;
 }

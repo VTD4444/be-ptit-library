@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -26,6 +27,7 @@ import vn.edu.ptit.library.common.dto.ApiResponse;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 @RestController
@@ -92,5 +94,20 @@ public class CirculationController {
             @RequestParam(value = "status", required = false) String status,
             @Valid @ModelAttribute PaginationRequest request) {
         return ApiResponse.success(circulationService.getUserCirculationHistory(userId, status, request));
+    }
+
+    @GetMapping("/records")
+    @PreAuthorize("hasAnyRole('LIBRARIAN', 'ADMIN')")
+    @Operation(
+            summary = "Tra cuu toan bo luot muon, tra, gia han trong he thong (Librarian, Admin)",
+            description = "Ho tro tim theo nhan de, ma vach, ma/ten/email ban doc; loc theo trang thai (BORROWING, OVERDUE, RETURNED, RETURNED_ON_TIME, RETURNED_LATE, RENEWED) va khoang ngay."
+    )
+    public ApiResponse<PageResponse<CirculationHistoryItemDto>> searchCirculationRecords(
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "fromDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(value = "toDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @Valid @ModelAttribute PaginationRequest request) {
+        return ApiResponse.success(circulationService.searchCirculationRecords(keyword, status, fromDate, toDate, request));
     }
 }

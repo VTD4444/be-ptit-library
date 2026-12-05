@@ -129,4 +129,44 @@ class PhysicalCopyServiceTest {
         update.setShelfLocation("B1-02");
         assertEquals("B1-02", service.updateCopy(target.getId(), update).getShelfLocation());
     }
+
+    @Test
+    void getCopiesByDocument_populatesCurrentBorrowerAndReservationForStaff() {
+        PhysicalCopy borrowed = copy(PhysicalCopyStatus.BORROWED.name());
+        borrowed.setBarcode("PTIT-0001-01");
+        PhysicalCopy reserved = copy(PhysicalCopyStatus.RESERVED.name());
+        reserved.setDocument(borrowed.getDocument());
+        reserved.setBarcode("PTIT-0001-02");
+
+        vn.edu.ptit.library.user.entity.User borrower = vn.edu.ptit.library.user.entity.User.builder()
+                .id(UUID.randomUUID()).userCode("B22PT058").fullName("Dinh Vu Trung Duc").build();
+        vn.edu.ptit.library.user.entity.User holder = vn.edu.ptit.library.user.entity.User.builder()
+                .id(UUID.randomUUID()).userCode("B25DCCN016").fullName("Dinh Thi Ngoc Anh").build();
+
+        Circulation activeLoan = Circulation.builder()
+                .id(10L).physicalCopy(borrowed).user(borrower)
+                .borrowDate(java.time.OffsetDateTime.now().minusDays(2))
+                .dueDate(java.time.OffsetDateTime.now().plusDays(12))
+                .build();
+        vn.edu.ptit.library.circulation.entity.HoldQueue readyHold = vn.edu.ptit.library.circulation.entity.HoldQueue.builder()
+                .id(20L).physicalCopy(reserved).user(holder)
+                .pickupDeadline(java.time.OffsetDateTime.now().plusDays(3))
+                .build();
+
+        when(catalogService.getDocumentEntityOrThrow(borrowed.getDocument().getId())).thenReturn(borrowed.getDocument());
+        when(physicalCopyRepository.findByDocumentId(borrowed.getDocument().getId()))
+                .thenReturn(java.util.List.of(reserved, borrowed));
+        when(circulationRepository.findActiveLoansByPhysicalCopyIds(any())).thenReturn(java.util.List.of(activeLoan));
+        when(holdQueueRepository.findReadyHoldsByPhysicalCopyIds(any())).thenReturn(java.util.List.of(readyHold));
+
+        var result = service.getCopiesByDocument(borrowed.getDocument().getId());
+
+        assertEquals(2, result.size());
+        assertEquals("PTIT-0001-01", result.get(0).getBarcode());
+        assertEquals("B22PT058", result.get(0).getCurrentBorrowerCode());
+        assertEquals("Dinh Vu Trung Duc", result.get(0).getCurrentBorrowerName());
+        assertEquals("PTIT-0001-02", result.get(1).getBarcode());
+        assertEquals("B25DCCN016", result.get(1).getReservedForCode());
+        assertEquals("Dinh Thi Ngoc Anh", result.get(1).getReservedForName());
+    }
 }

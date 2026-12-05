@@ -1,5 +1,6 @@
 package vn.edu.ptit.library.circulation.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
@@ -8,6 +9,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import vn.edu.ptit.library.common.enums.BookReturnCondition;
+
+import java.util.List;
 
 @Getter
 @Setter
@@ -23,6 +26,10 @@ public class ReturnRequestDto {
     private BookReturnCondition condition = BookReturnCondition.NORMAL;
 
     private String returnNote;
+
+    /** Danh sach cac khoan phat chi tiet theo DB (loai phat * so luong hoac phat them tuy chinh). */
+    @Valid
+    private List<ReturnFineRequestDto> fines;
 
     private Long additionalPenaltyTypeId;
 

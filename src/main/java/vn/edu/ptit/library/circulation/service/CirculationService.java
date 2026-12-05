@@ -18,6 +18,7 @@ import vn.edu.ptit.library.circulation.dto.UserFinesSummaryDto;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,7 +32,13 @@ public interface CirculationService {
 
     PageResponse<CirculationHistoryItemDto> getMyCirculationHistory(String status, PaginationRequest request);
 
+    PageResponse<CirculationHistoryItemDto> getMyCirculationHistory(
+            String status, LocalDate fromDate, LocalDate toDate, PaginationRequest request);
+
     PageResponse<CirculationHistoryItemDto> getUserCirculationHistory(UUID userId, String status, PaginationRequest request);
+
+    PageResponse<CirculationHistoryItemDto> searchCirculationRecords(
+            String keyword, String status, LocalDate fromDate, LocalDate toDate, PaginationRequest request);
 
     HoldResponseDto placeHold(HoldRequestDto request);
 

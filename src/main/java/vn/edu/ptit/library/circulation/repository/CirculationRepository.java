@@ -2,39 +2,49 @@ package vn.edu.ptit.library.circulation.repository;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.ptit.library.circulation.entity.Circulation;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface CirculationRepository extends JpaRepository<Circulation, Long> {
+public interface CirculationRepository extends JpaRepository<Circulation, Long>, JpaSpecificationExecutor<Circulation> {
+
+    @Override
+    @EntityGraph(attributePaths = {"user", "physicalCopy", "physicalCopy.document"})
+    Page<Circulation> findAll(Specification<Circulation> spec, Pageable pageable);
 
     List<Circulation> findByUserIdAndReturnDateIsNull(UUID userId);
 
     long countByUserIdAndReturnDateIsNull(UUID userId);
 
-    @EntityGraph(attributePaths = {"physicalCopy", "physicalCopy.document"})
+    @EntityGraph(attributePaths = {"user", "physicalCopy", "physicalCopy.document"})
     Page<Circulation> findByUserId(UUID userId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"physicalCopy", "physicalCopy.document"})
+    @EntityGraph(attributePaths = {"user", "physicalCopy", "physicalCopy.document"})
     Page<Circulation> findByUserIdAndReturnDateIsNull(UUID userId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"physicalCopy", "physicalCopy.document"})
+    @EntityGraph(attributePaths = {"user", "physicalCopy", "physicalCopy.document"})
     Page<Circulation> findByUserIdAndReturnDateIsNotNull(UUID userId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"physicalCopy", "physicalCopy.document"})
+    @EntityGraph(attributePaths = {"user", "physicalCopy", "physicalCopy.document"})
     @Query("SELECT c FROM Circulation c WHERE c.user.id = :userId AND c.returnDate IS NULL AND c.dueDate < :now")
     Page<Circulation> findOverdueByUserId(@Param("userId") UUID userId, @Param("now") OffsetDateTime now, Pageable pageable);
 
     Optional<Circulation> findByPhysicalCopyIdAndReturnDateIsNull(UUID physicalCopyId);
+
+    @Query("SELECT c FROM Circulation c JOIN FETCH c.user JOIN FETCH c.physicalCopy WHERE c.physicalCopy.id IN :copyIds AND c.returnDate IS NULL")
+    List<Circulation> findActiveLoansByPhysicalCopyIds(@Param("copyIds") Collection<UUID> copyIds);
 
     @Query("SELECT c FROM Circulation c WHERE c.physicalCopy.barcode = :barcode AND c.returnDate IS NULL")
     Optional<Circulation> findActiveLoanByBarcode(@Param("barcode") String barcode);
