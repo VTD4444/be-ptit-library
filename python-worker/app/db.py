@@ -8,8 +8,8 @@ from app import config
 # max_idle: chu dong dong ket noi nhan roi qua lau truoc khi phia server cat.
 pool = ConnectionPool(
     config.DATABASE_URL,
-    min_size=1,
-    max_size=4,
+    min_size=config.DB_POOL_MIN_SIZE,
+    max_size=config.DB_POOL_MAX_SIZE,
     kwargs={"prepare_threshold": None},
     check=ConnectionPool.check_connection,
     max_idle=300,

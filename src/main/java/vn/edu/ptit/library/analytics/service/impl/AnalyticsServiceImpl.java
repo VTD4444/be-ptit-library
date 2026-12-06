@@ -1,6 +1,7 @@
 package vn.edu.ptit.library.analytics.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -8,6 +9,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import vn.edu.ptit.library.config.CacheConfig;
 import vn.edu.ptit.library.analytics.dto.AcquisitionSuggestionDto;
 import vn.edu.ptit.library.analytics.dto.AnalyticsPeriod;
 import vn.edu.ptit.library.analytics.dto.CategoryStatDto;
@@ -85,6 +87,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(
+            cacheNames = CacheConfig.ANALYTICS_OVERVIEW,
+            key = "T(java.util.Arrays).asList(#period, #fromDate, #toDate, #departmentId, #docType)"
+    )
     public LibraryOverviewStatsDto getOverviewStatistics(
             String period,
             OffsetDateTime fromDate,
@@ -167,6 +173,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(
+            cacheNames = CacheConfig.POPULAR_DOCUMENTS,
+            key = "T(java.util.Arrays).asList(#period, #fromDate, #toDate, #limit, #departmentId, #docType, #sortBy)"
+    )
     public List<PopularDocumentDto> getPopularDocuments(
             String period,
             OffsetDateTime fromDate,

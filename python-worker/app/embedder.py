@@ -2,6 +2,7 @@
 Sinh embedding cho chunk (luu cot embedding tren DB) va tim chunk gan nghia trong kho vector o RAM (app.vector_store).
 Model chi nap mot lan; thu vien nang duoc import khi can de chay TF-IDF khong phu thuoc PyTorch.
 """
+from collections import OrderedDict
 import logging
 import threading
 import time
@@ -21,6 +22,8 @@ PROGRESS_LOG_BATCHES = 5
 
 _model = None
 _load_lock = threading.Lock()
+_query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+_query_cache_lock = threading.Lock()
 
 
 class EmbedderNotReady(RuntimeError):
@@ -124,12 +127,39 @@ def embed_pending(digital_copy_id: UUID | None = None, force: bool = False) -> i
     return written
 
 
+def encode_query(text: str) -> np.ndarray:
+    """Ma hoa truy van sang vector 768 chieu co bo dem LRU tren RAM de bo qua suy luan CPU khi trung tu khoa."""
+    if _model is None:
+        raise EmbedderNotReady(f"Model {config.EMBEDDING_MODEL} chua nap xong")
+    key = " ".join(text.strip().lower().split())
+    max_size = max(0, config.QUERY_EMBED_CACHE_SIZE)
+    if max_size > 0:
+        with _query_cache_lock:
+            cached = _query_cache.get(key)
+            if cached is not None:
+                _query_cache.move_to_end(key)
+                return cached
+    query_vector = _encode(_model, [text], config.EMBEDDING_QUERY_PREFIX)[0]
+    if max_size > 0:
+        with _query_cache_lock:
+            _query_cache[key] = query_vector
+            _query_cache.move_to_end(key)
+            while len(_query_cache) > max_size:
+                _query_cache.popitem(last=False)
+    return query_vector
+
+
+def clear_query_cache() -> None:
+    with _query_cache_lock:
+        _query_cache.clear()
+
+
 def search(text: str, top_k: int, copy_ids: list[str] | None = None) -> list[tuple[str, float]]:
     """Tra ve (chunk_id, cosine) giam dan. copy_ids: chi tim trong cac ban so nay."""
     if _model is None:
         raise EmbedderNotReady(f"Model {config.EMBEDDING_MODEL} chua nap xong")
     # DB khong co chi muc vector (khong du dung luong) nen tim trong RAM, xem app.vector_store
-    query_vector = _encode(_model, [text], config.EMBEDDING_QUERY_PREFIX)[0]
+    query_vector = encode_query(text)
     try:
         return vector_store.search(query_vector, top_k, copy_ids)
     except vector_store.VectorStoreNotReady as ex:

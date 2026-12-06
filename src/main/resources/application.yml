@@ -12,10 +12,10 @@ spring:
     password: ${DB_PASSWORD:Whendoihave@}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: 10
-      minimum-idle: 2
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:4}
       idle-timeout: 300000
-      connection-timeout: 20000
+      connection-timeout: 5000
       max-lifetime: 1200000
       # Giu ket noi nhan roi hoat dong de pooler/mang khong am tham cat
       keepalive-time: 60000
@@ -41,6 +41,15 @@ server:
   port: ${SERVER_PORT:8080}
   servlet:
     context-path: /
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,application/javascript
+  tomcat:
+    threads:
+      max: ${TOMCAT_MAX_THREADS:200}
+      min-spare: 16
+    accept-count: 200
 
 springdoc:
   api-docs:
@@ -67,6 +76,16 @@ app:
   python-worker:
     base-url: ${PYTHON_WORKER_BASE_URL:http://localhost:8000}
     timeout-seconds: ${PYTHON_WORKER_TIMEOUT_SECONDS:30}
+    interactive-timeout-seconds: ${PYTHON_WORKER_INTERACTIVE_TIMEOUT_SECONDS:4}
+    max-concurrent-interactive: ${PYTHON_WORKER_MAX_CONCURRENT_INTERACTIVE:16}
+    bulkhead-acquire-timeout-ms: ${PYTHON_WORKER_BULKHEAD_TIMEOUT_MS:150}
+    circuit-failure-threshold: ${PYTHON_WORKER_CIRCUIT_FAILURE_THRESHOLD:5}
+    circuit-open-seconds: ${PYTHON_WORKER_CIRCUIT_OPEN_SECONDS:15}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    search-per-minute: ${RATE_LIMIT_SEARCH_PER_MINUTE:60}
+    auth-per-minute: ${RATE_LIMIT_AUTH_PER_MINUTE:20}
+    general-per-minute: ${RATE_LIMIT_GENERAL_PER_MINUTE:300}
   storage:
     upload-dir: ${FILE_UPLOAD_DIR:./uploads/digital-copies}
   search:

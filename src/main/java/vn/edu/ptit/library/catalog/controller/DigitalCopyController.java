@@ -24,6 +24,7 @@ import vn.edu.ptit.library.common.dto.ApiResponse;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequiredArgsConstructor
@@ -49,10 +50,11 @@ public class DigitalCopyController {
     public ResponseEntity<Resource> readOnline(@PathVariable("id") UUID documentId) {
         Resource resource = digitalCopyService.readCurrentPdf(documentId);
         // Tra ve ResponseEntity<Resource> de Spring tu xu ly header Range (PDF.js tai tung phan)
+        // cachePrivate cho phep chinh trinh duyet cua ban doc giu tam cac phan doan trang da doc (giam I/O dia)
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + documentId + ".pdf\"")
-                .cacheControl(CacheControl.noStore())
+                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePrivate())
                 .body(resource);
     }
 

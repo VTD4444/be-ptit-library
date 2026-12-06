@@ -1,11 +1,15 @@
 package vn.edu.ptit.library.catalog.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import vn.edu.ptit.library.config.CacheConfig;
 import vn.edu.ptit.library.catalog.dto.DocumentDetailDto;
 import vn.edu.ptit.library.catalog.dto.DocumentFilterRequest;
 import vn.edu.ptit.library.catalog.dto.DocumentRequestDto;
@@ -63,6 +67,10 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(
+            cacheNames = CacheConfig.CATALOG_SEARCH,
+            key = "T(java.util.Arrays).asList(#filter.keyword, #filter.departmentId, #filter.docType, #filter.authorId, #filter.authorName, #filter.publicationYear, #filter.language, #request.page, #request.size, #request.sortBy, #request.sortDir)"
+    )
     public PageResponse<DocumentSummaryDto> searchDocuments(DocumentFilterRequest filter, PaginationRequest request) {
         Page<Document> page = documentRepository.findAll(DocumentSpecification.filter(filter), request.toPageable());
         List<Document> documents = page.getContent();
@@ -113,6 +121,7 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(cacheNames = CacheConfig.DOCUMENT_DETAILS, key = "#id")
     public DocumentDetailDto getDocumentDetails(UUID id) {
         Document doc = getDocumentEntityOrThrow(id);
         List<DocumentDepartment> departments = documentDepartmentRepository.findByDocumentIdWithDepartment(id);
@@ -181,6 +190,12 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public UUID createDocument(DocumentRequestDto request) {
         checkDuplicateIsbn(request.getIsbn(), null);
 
@@ -196,6 +211,12 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public UUID updateDocument(UUID id, DocumentRequestDto request) {
         Document doc = getDocumentEntityOrThrow(id);
         checkDuplicateIsbn(request.getIsbn(), id);
@@ -211,6 +232,12 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public void deleteDocument(UUID id) {
         Document doc = getDocumentEntityOrThrow(id);
         List<PhysicalCopy> copies = physicalCopyRepository.findByDocumentId(id);

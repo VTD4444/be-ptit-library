@@ -2,6 +2,8 @@ package vn.edu.ptit.library.circulation.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -10,6 +12,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import vn.edu.ptit.library.config.CacheConfig;
 import vn.edu.ptit.library.catalog.entity.Author;
 import vn.edu.ptit.library.catalog.entity.Document;
 import vn.edu.ptit.library.catalog.entity.DocumentAuthor;
@@ -100,6 +103,13 @@ public class CirculationServiceImpl implements CirculationService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.POPULAR_DOCUMENTS, allEntries = true)
+    })
     public BorrowResponseDto borrowBooks(BorrowRequestDto request) {
         String code = request.getUserCode().trim();
         User user = userRepository.findByUserCode(code)
@@ -246,6 +256,13 @@ public class CirculationServiceImpl implements CirculationService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.POPULAR_DOCUMENTS, allEntries = true)
+    })
     public ReturnResponseDto returnBook(ReturnRequestDto request) {
         String barcode = request.getBarcode().trim();
         PhysicalCopy copy = physicalCopyRepository.findByBarcode(barcode)

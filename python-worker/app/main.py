@@ -1,5 +1,8 @@
+from collections import OrderedDict
 import logging
 import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from threading import Thread
@@ -10,7 +13,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from app import embedder, indexer, searcher, vector_store
+from app import config, embedder, indexer, searcher, vector_store
 from app.db import pool
 from app.recommendation.ease_service import ease_holder
 from app.recommendation.router import router as recommendation_router
@@ -21,6 +24,15 @@ log = logging.getLogger("python-worker")
 
 # Boc tach + lap chi muc TF-IDF xu ly tuan tu tung job (rebuild dung toan bo kho)
 index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="indexer")
+
+# Bo dem ngan han ket qua tim kiem theo phien ban chi muc de phuc vu nhanh truy van trung lap gio cao diem
+_search_cache: OrderedDict[tuple, tuple[float, "SearchResponse"]] = OrderedDict()
+_search_cache_lock = threading.Lock()
+
+
+def _clear_search_cache() -> None:
+    with _search_cache_lock:
+        _search_cache.clear()
 
 
 @asynccontextmanager
@@ -133,22 +145,54 @@ def extract_index(req: PdfIndexRequest):
 @app.post("/api/search", response_model_by_alias=True)
 def search(req: SearchRequest) -> SearchResponse:
     index = holder.current
+    doc_ids_tuple = tuple(sorted(str(d) for d in req.document_ids)) if req.document_ids is not None else None
+    cache_enabled = config.SEARCH_RESULT_CACHE_SIZE > 0 and config.SEARCH_RESULT_CACHE_TTL_SECONDS > 0
+    cache_key = (
+        index.built_at,
+        vector_store.size(),
+        embedder.is_ready(),
+        req.query.strip(),
+        req.limit,
+        req.best_per_document,
+        doc_ids_tuple,
+        req.min_score,
+        req.max_locations,
+        req.search_mode,
+    )
+    now = time.monotonic()
+    if cache_enabled:
+        with _search_cache_lock:
+            entry = _search_cache.get(cache_key)
+            if entry is not None:
+                expires_at, cached_response = entry
+                if now < expires_at:
+                    _search_cache.move_to_end(cache_key)
+                    return cached_response
+                del _search_cache[cache_key]
+
     passages, parsed, mode = searcher.search(
         index,
         req.query,
         limit=req.limit,
         best_per_document=req.best_per_document,
-        document_ids={str(d) for d in req.document_ids} if req.document_ids is not None else None,
+        document_ids=set(doc_ids_tuple) if doc_ids_tuple is not None else None,
         min_score=req.min_score,
         max_locations=req.max_locations,
         mode=req.search_mode,
     )
-    return SearchResponse(
+    response = SearchResponse(
         boolean_query=parsed.tree is not None,
         search_mode=mode.upper(),
         passages=[PassageDto.model_validate(p) for p in passages],
         indexed_chunks=index.size,
     )
+    if cache_enabled:
+        with _search_cache_lock:
+            _search_cache[cache_key] = (time.monotonic() + config.SEARCH_RESULT_CACHE_TTL_SECONDS, response)
+            _search_cache.move_to_end(cache_key)
+            while len(_search_cache) > config.SEARCH_RESULT_CACHE_SIZE:
+                _search_cache.popitem(last=False)
+    return response
 
 
 @app.post("/api/index/rebuild", status_code=202)
@@ -163,6 +207,7 @@ def rebuild_index():
             vector_store.sync()
         except Exception:  # noqa: BLE001
             log.exception("Dong bo kho vector trong RAM that bai")
+        _clear_search_cache()
 
     index_executor.submit(run)
     return {"accepted": True}

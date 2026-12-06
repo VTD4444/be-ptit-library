@@ -1,9 +1,12 @@
 package vn.edu.ptit.library.catalog.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import vn.edu.ptit.library.config.CacheConfig;
 import vn.edu.ptit.library.catalog.dto.PhysicalCopyDto;
 import vn.edu.ptit.library.catalog.dto.PhysicalCopyRequestDto;
 import vn.edu.ptit.library.catalog.entity.Document;
@@ -78,6 +81,12 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public PhysicalCopyDto createCopy(PhysicalCopyRequestDto request) {
         Document document = catalogService.getDocumentEntityOrThrow(request.getDocumentId());
         checkDuplicateBarcode(request.getBarcode(), null);
@@ -103,6 +112,12 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public PhysicalCopyDto updateCopy(UUID id, PhysicalCopyRequestDto request) {
         PhysicalCopy copy = physicalCopyRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND));
@@ -129,6 +144,12 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public void deleteCopy(UUID id) {
         PhysicalCopy copy = physicalCopyRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND));
