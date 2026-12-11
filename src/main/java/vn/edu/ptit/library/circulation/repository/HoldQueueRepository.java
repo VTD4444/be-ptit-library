@@ -49,6 +49,9 @@ public interface HoldQueueRepository extends JpaRepository<HoldQueue, Long> {
     @Query("SELECT h FROM HoldQueue h WHERE h.status = 'READY_FOR_PICKUP' AND h.pickupDeadline < :now ORDER BY h.pickupDeadline ASC")
     List<HoldQueue> findReadyHoldsPastPickupDeadline(@Param("now") OffsetDateTime now);
 
+    @Query("SELECT h FROM HoldQueue h LEFT JOIN FETCH h.physicalCopy WHERE h.document.id = :documentId AND h.status = 'READY_FOR_PICKUP' AND h.pickupDeadline < :now ORDER BY h.pickupDeadline ASC")
+    List<HoldQueue> findReadyHoldsPastPickupDeadlineByDocument(@Param("documentId") UUID documentId, @Param("now") OffsetDateTime now);
+
     long countByDocumentIdAndStatus(UUID documentId, String status);
 
     long countByStatusIn(Collection<String> statuses);

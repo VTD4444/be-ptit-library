@@ -54,9 +54,21 @@ public class PhysicalCopy extends SoftDeletableEntity {
     @Column(name = "condition")
     private String condition;
 
+    /**
+     * true = Sach muon (phong muon, cho phep muon ve va giu sach);
+     * false = Sach doc tai cho (phong doc, khong cho muon ve).
+     */
+    @Builder.Default
+    @Column(name = "is_borrowable", nullable = false)
+    private Boolean isBorrowable = Boolean.TRUE;
+
     @Column(name = "accession_date")
     private OffsetDateTime accessionDate;
 
     @Column(name = "last_inventory_date")
     private OffsetDateTime lastInventoryDate;
+
+    public boolean isBorrowableCopy() {
+        return !Boolean.FALSE.equals(this.isBorrowable);
+    }
 }

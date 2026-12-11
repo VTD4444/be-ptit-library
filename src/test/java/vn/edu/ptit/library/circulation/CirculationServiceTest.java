@@ -162,7 +162,9 @@ class CirculationServiceTest {
         when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
                 .thenReturn(Collections.emptyList());
         when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(2L);
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
         when(holdQueueRepository.findByUserIdAndDocumentIdAndStatus(
                 reader.getId(), document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
         when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK"))
@@ -213,7 +215,8 @@ class CirculationServiceTest {
                 .unitPrice(5000L)
                 .build();
 
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
         when(circulationRepository.findByPhysicalCopyIdAndReturnDateIsNull(copy1.getId()))
                 .thenReturn(Optional.of(activeLoan));
         when(penaltyTypeRepository.findByCode("OVERDUE")).thenReturn(Optional.of(overduePenalty));
@@ -256,7 +259,7 @@ class CirculationServiceTest {
         when(circulationRepository.findById(201L)).thenReturn(Optional.of(activeLoan));
         when(holdQueueRepository.countByDocumentIdAndStatus(document.getId(), HoldStatus.WAITING.name()))
                 .thenReturn(0L);
-        when(physicalCopyRepository.countByDocumentIdAndStatus(document.getId(), PhysicalCopyStatus.AVAILABLE.name()))
+        when(physicalCopyRepository.countByDocumentIdAndStatusAndIsBorrowableTrue(document.getId(), PhysicalCopyStatus.AVAILABLE.name()))
                 .thenReturn(0L);
         when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK"))
                 .thenReturn(Optional.of(readerPolicy));
@@ -295,9 +298,11 @@ class CirculationServiceTest {
                 .build();
 
         when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
-        when(documentRepository.findById(document.getId())).thenReturn(Optional.of(document));
-        when(physicalCopyRepository.countByDocumentIdAndStatus(document.getId(), PhysicalCopyStatus.AVAILABLE.name()))
-                .thenReturn(0L);
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.countByDocumentIdAndIsBorrowableTrue(document.getId()))
+                .thenReturn(1L);
+        when(physicalCopyRepository.findAvailableBorrowableCopiesForUpdate(document.getId()))
+                .thenReturn(Collections.emptyList());
         when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId()))
                 .thenReturn(false);
         when(holdQueueRepository.findActiveHoldByUserAndDocument(reader.getId(), document.getId()))
@@ -445,6 +450,7 @@ class CirculationServiceTest {
 
         assertEquals(document.getTitle(), dto.getDocumentTitle());
         assertEquals(PhysicalCopyStatus.BORROWED.name(), dto.getStatus());
+        assertEquals(Boolean.TRUE, dto.getIsBorrowable());
         assertNotNull(dto.getActiveLoan());
         assertEquals("B21DCCN001", dto.getActiveLoan().getUserCode());
         assertEquals(4L, dto.getActiveLoan().getOverdueDays());
@@ -503,7 +509,8 @@ class CirculationServiceTest {
                 .unitPrice(30000L)
                 .build();
 
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
         when(circulationRepository.findByPhysicalCopyIdAndReturnDateIsNull(copy1.getId()))
                 .thenReturn(Optional.of(activeLoan));
         when(penaltyTypeRepository.findById(9L)).thenReturn(Optional.of(customPenalty));
@@ -579,8 +586,11 @@ class CirculationServiceTest {
         when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
                 .thenReturn(Collections.emptyList());
         when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(0L);
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
-        when(physicalCopyRepository.findByBarcode("893524480002")).thenReturn(Optional.of(copy2));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480002")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480002")).thenReturn(Optional.of(copy2));
         when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId())).thenReturn(false);
         when(holdQueueRepository.findByUserIdAndDocumentIdAndStatus(
                 reader.getId(), document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
@@ -610,7 +620,9 @@ class CirculationServiceTest {
         when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
                 .thenReturn(Collections.emptyList());
         when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(1L);
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
         when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId())).thenReturn(true);
 
         BorrowRequestDto request = BorrowRequestDto.builder()
@@ -650,7 +662,8 @@ class CirculationServiceTest {
                 .unitPrice(0L)
                 .build();
 
-        when(physicalCopyRepository.findByBarcode("893524480001")).thenReturn(Optional.of(copy1));
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
         when(circulationRepository.findByPhysicalCopyIdAndReturnDateIsNull(copy1.getId()))
                 .thenReturn(Optional.of(activeLoan));
         when(penaltyTypeRepository.findById(11L)).thenReturn(Optional.of(tornPage));
@@ -725,5 +738,248 @@ class CirculationServiceTest {
         assertEquals(1, item.getRenewalsCount());
         assertEquals(5000L, item.getFineAmount());
         assertEquals(1, item.getFines().size());
+    }
+
+    @Test
+    void placeHold_whenBorrowableCopyAvailable_shouldReserveCopyImmediatelyWithPickupDeadline() {
+        loginAsReader();
+        copy1.setIsBorrowable(true);
+        copy1.setShelfLocation("Tầng 2 - Phòng mượn");
+
+        when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.countByDocumentIdAndIsBorrowableTrue(document.getId())).thenReturn(1L);
+        when(circulationRepository.isUserCurrentlyBorrowingDocument(reader.getId(), document.getId())).thenReturn(false);
+        when(holdQueueRepository.findActiveHoldByUserAndDocument(reader.getId(), document.getId())).thenReturn(Optional.empty());
+        when(physicalCopyRepository.findAvailableBorrowableCopiesForUpdate(document.getId())).thenReturn(List.of(copy1));
+        when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK")).thenReturn(Optional.of(readerPolicy));
+        when(holdQueueRepository.save(any(HoldQueue.class))).thenAnswer(inv -> {
+            HoldQueue hold = inv.getArgument(0);
+            hold.setId(88L);
+            return hold;
+        });
+
+        HoldResponseDto response = circulationService.placeHold(
+                HoldRequestDto.builder().documentId(document.getId()).build());
+
+        assertEquals(88L, response.getHoldId());
+        assertEquals(HoldStatus.READY_FOR_PICKUP.name(), response.getStatus());
+        assertEquals("893524480001", response.getBarcode());
+        assertEquals("Tầng 2 - Phòng mượn", response.getShelfLocation());
+        assertNotNull(response.getReadyDate());
+        assertNotNull(response.getPickupDeadline());
+        assertEquals(PhysicalCopyStatus.RESERVED.name(), copy1.getStatus());
+    }
+
+    @Test
+    void placeHold_whenOnlyReadingRoomCopiesExist_shouldRejectWithNoBorrowableCopies() {
+        loginAsReader();
+        when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.countByDocumentIdAndIsBorrowableTrue(document.getId())).thenReturn(0L);
+
+        vn.edu.ptit.library.common.exception.AppException ex = assertThrows(
+                vn.edu.ptit.library.common.exception.AppException.class,
+                () -> circulationService.placeHold(HoldRequestDto.builder().documentId(document.getId()).build()));
+        assertEquals(vn.edu.ptit.library.common.exception.ErrorCode.NO_BORROWABLE_COPIES, ex.getErrorCode());
+    }
+
+    @Test
+    void borrowBooks_shouldRejectReadingRoomOnlyCopy() {
+        copy1.setIsBorrowable(false);
+        when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
+        when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(Collections.emptyList());
+        when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(0L);
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
+
+        BorrowRequestDto request = BorrowRequestDto.builder()
+                .userCode("B21DCCN001")
+                .barcodes(List.of("893524480001"))
+                .build();
+
+        vn.edu.ptit.library.common.exception.AppException ex = assertThrows(
+                vn.edu.ptit.library.common.exception.AppException.class,
+                () -> circulationService.borrowBooks(request));
+        assertEquals(vn.edu.ptit.library.common.exception.ErrorCode.COPY_NOT_BORROWABLE, ex.getErrorCode());
+        assertEquals(PhysicalCopyStatus.AVAILABLE.name(), copy1.getStatus());
+    }
+
+    @Test
+    void placeHold_concurrentOnLastBorrowableCopy_shouldReserveOnlyOnceAndQueueRemainingReaders() throws Exception {
+        int threads = 5;
+        java.util.concurrent.locks.ReentrantLock dbDocRowLock = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.atomic.AtomicInteger queueSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicLong holdIdSeq = new java.util.concurrent.atomic.AtomicLong(100);
+        java.util.Map<UUID, User> readers = new java.util.concurrent.ConcurrentHashMap<>();
+        List<User> userList = new java.util.ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            User u = User.builder()
+                    .id(UUID.randomUUID())
+                    .userCode("B22DCCN00" + i)
+                    .email("sv" + i + "@stu.ptit.edu.vn")
+                    .fullName("Sinh vien " + i)
+                    .role("READER")
+                    .userType("STUDENT")
+                    .status("ACTIVE")
+                    .build();
+            readers.put(u.getId(), u);
+            userList.add(u);
+        }
+
+        copy1.setStatus(PhysicalCopyStatus.AVAILABLE.name());
+        copy1.setIsBorrowable(true);
+
+        when(userRepository.findById(any(UUID.class))).thenAnswer(inv -> Optional.ofNullable(readers.get(inv.getArgument(0))));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenAnswer(inv -> Optional.of(document));
+        when(physicalCopyRepository.countByDocumentIdAndIsBorrowableTrue(document.getId())).thenReturn(1L);
+        when(circulationRepository.isUserCurrentlyBorrowingDocument(any(UUID.class), any(UUID.class))).thenReturn(false);
+        when(holdQueueRepository.findActiveHoldByUserAndDocument(any(UUID.class), any(UUID.class))).thenReturn(Optional.empty());
+        when(physicalCopyRepository.findAvailableBorrowableCopiesForUpdate(document.getId())).thenAnswer(inv ->
+                PhysicalCopyStatus.AVAILABLE.name().equals(copy1.getStatus()) && copy1.isBorrowableCopy()
+                        ? List.of(copy1)
+                        : Collections.emptyList());
+        when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK")).thenReturn(Optional.of(readerPolicy));
+        when(holdQueueRepository.getNextQueuePosition(document.getId())).thenAnswer(inv -> queueSeq.incrementAndGet());
+        when(circulationRepository.findActiveLoansByDocumentIdOrderByDueDateAsc(document.getId())).thenReturn(Collections.emptyList());
+        when(holdQueueRepository.save(any(HoldQueue.class))).thenAnswer(inv -> {
+            HoldQueue h = inv.getArgument(0);
+            h.setId(holdIdSeq.incrementAndGet());
+            return h;
+        });
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<HoldResponseDto>> futures = new java.util.ArrayList<>();
+
+        for (User u : userList) {
+            futures.add(pool.submit(() -> {
+                CustomUserDetails details = CustomUserDetails.builder()
+                        .id(u.getId()).userCode(u.getUserCode()).email(u.getEmail())
+                        .password("x").role("READER").status("ACTIVE").build();
+                SecurityContextHolder.getContext().setAuthentication(
+                        new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities()));
+                try {
+                    startGate.await();
+                    // Mo phong khoa giao dich SELECT ... FOR UPDATE cap hang tren Document trong PostgreSQL
+                    dbDocRowLock.lock();
+                    try {
+                        return circulationService.placeHold(HoldRequestDto.builder().documentId(document.getId()).build());
+                    } finally {
+                        dbDocRowLock.unlock();
+                    }
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            }));
+        }
+
+        startGate.countDown();
+        List<HoldResponseDto> results = new java.util.ArrayList<>();
+        for (var f : futures) {
+            results.add(f.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        pool.shutdownNow();
+
+        long readyCount = results.stream().filter(r -> HoldStatus.READY_FOR_PICKUP.name().equals(r.getStatus())).count();
+        long waitingCount = results.stream().filter(r -> HoldStatus.WAITING.name().equals(r.getStatus())).count();
+        assertEquals(1L, readyCount);
+        assertEquals(threads - 1L, waitingCount);
+        assertEquals(PhysicalCopyStatus.RESERVED.name(), copy1.getStatus());
+    }
+
+    @Test
+    void borrowBooks_concurrentOnLastBorrowableCopy_shouldAllowOnlyOneBorrower() throws Exception {
+        int threads = 5;
+        java.util.concurrent.locks.ReentrantLock dbDocRowLock = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.atomic.AtomicLong circIdSeq = new java.util.concurrent.atomic.AtomicLong(500);
+        java.util.Map<String, User> readersByCode = new java.util.concurrent.ConcurrentHashMap<>();
+        List<User> userList = new java.util.ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            User u = User.builder()
+                    .id(UUID.randomUUID())
+                    .userCode("B22DCCN10" + i)
+                    .email("borrower" + i + "@stu.ptit.edu.vn")
+                    .fullName("Ban doc " + i)
+                    .role("READER")
+                    .userType("STUDENT")
+                    .status("ACTIVE")
+                    .build();
+            readersByCode.put(u.getUserCode(), u);
+            userList.add(u);
+        }
+
+        copy1.setStatus(PhysicalCopyStatus.AVAILABLE.name());
+        copy1.setIsBorrowable(true);
+
+        when(userRepository.findByUserCode(any(String.class))).thenAnswer(inv -> Optional.ofNullable(readersByCode.get(inv.getArgument(0))));
+        when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(any(UUID.class), any(String.class)))
+                .thenReturn(Collections.emptyList());
+        when(circulationRepository.countByUserIdAndReturnDateIsNull(any(UUID.class))).thenReturn(0L);
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
+        when(circulationRepository.isUserCurrentlyBorrowingDocument(any(UUID.class), any(UUID.class))).thenReturn(false);
+        when(holdQueueRepository.findByUserIdAndDocumentIdAndStatus(any(UUID.class), any(UUID.class), any(String.class)))
+                .thenReturn(Optional.empty());
+        when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK")).thenReturn(Optional.of(readerPolicy));
+        when(circulationRepository.save(any(Circulation.class))).thenAnswer(inv -> {
+            Circulation c = inv.getArgument(0);
+            c.setId(circIdSeq.incrementAndGet());
+            return c;
+        });
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger successes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger rejectedCopyNotAvailable = new java.util.concurrent.atomic.AtomicInteger();
+        List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+
+        for (User u : userList) {
+            futures.add(pool.submit(() -> {
+                CustomUserDetails staffDetails = CustomUserDetails.builder()
+                        .id(librarian.getId()).userCode(librarian.getUserCode()).email(librarian.getEmail())
+                        .password("x").role("LIBRARIAN").status("ACTIVE").build();
+                SecurityContextHolder.getContext().setAuthentication(
+                        new UsernamePasswordAuthenticationToken(staffDetails, null, staffDetails.getAuthorities()));
+                try {
+                    startGate.await();
+                    dbDocRowLock.lock();
+                    try {
+                        circulationService.borrowBooks(BorrowRequestDto.builder()
+                                .userCode(u.getUserCode())
+                                .barcodes(List.of("893524480001"))
+                                .build());
+                        successes.incrementAndGet();
+                    } catch (vn.edu.ptit.library.common.exception.AppException ex) {
+                        if (ex.getErrorCode() == vn.edu.ptit.library.common.exception.ErrorCode.COPY_NOT_AVAILABLE) {
+                            rejectedCopyNotAvailable.incrementAndGet();
+                        } else {
+                            throw ex;
+                        }
+                    } finally {
+                        dbDocRowLock.unlock();
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            }));
+        }
+
+        startGate.countDown();
+        for (var f : futures) {
+            f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+
+        assertEquals(1, successes.get());
+        assertEquals(threads - 1, rejectedCopyNotAvailable.get());
+        assertEquals(PhysicalCopyStatus.BORROWED.name(), copy1.getStatus());
     }
 }

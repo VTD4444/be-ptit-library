@@ -169,4 +169,33 @@ class PhysicalCopyServiceTest {
         assertEquals("B25DCCN016", result.get(1).getReservedForCode());
         assertEquals("Dinh Thi Ngoc Anh", result.get(1).getReservedForName());
     }
+
+    @Test
+    void createCopy_persistsReadingRoomFlagWhenBorrowableFalse() {
+        PhysicalCopy target = copy(PhysicalCopyStatus.AVAILABLE.name());
+        when(catalogService.getDocumentEntityOrThrow(target.getDocument().getId())).thenReturn(target.getDocument());
+        when(physicalCopyRepository.findByBarcode(anyString())).thenReturn(Optional.empty());
+        when(physicalCopyRepository.save(any(PhysicalCopy.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PhysicalCopyRequestDto req = request(target, "AVAILABLE");
+        req.setIsBorrowable(false);
+
+        var created = service.createCopy(req);
+        assertEquals(Boolean.FALSE, created.getIsBorrowable());
+    }
+
+    @Test
+    void updateCopy_rejectsSwitchingBorrowedCopyToReadingRoom() {
+        PhysicalCopy target = copy(PhysicalCopyStatus.BORROWED.name());
+        target.setIsBorrowable(true);
+        when(physicalCopyRepository.findById(target.getId())).thenReturn(Optional.of(target));
+        when(catalogService.getDocumentEntityOrThrow(target.getDocument().getId())).thenReturn(target.getDocument());
+        when(physicalCopyRepository.findByBarcode(anyString())).thenReturn(Optional.of(target));
+
+        PhysicalCopyRequestDto req = request(target, "BORROWED");
+        req.setIsBorrowable(false);
+
+        assertThrows(AppException.class, () -> service.updateCopy(target.getId(), req));
+        assertEquals(Boolean.TRUE, target.getIsBorrowable());
+    }
 }

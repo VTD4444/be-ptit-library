@@ -94,8 +94,12 @@ public class CatalogServiceImpl implements CatalogService {
         for (Object[] row : physicalCopyRepository.countCopiesByDocumentIds(documentIds)) {
             UUID docId = (UUID) row[0];
             long total = row[1] != null ? ((Number) row[1]).longValue() : 0L;
-            long available = row[2] != null ? ((Number) row[2]).longValue() : 0L;
-            copiesByDoc.put(docId, new long[]{total, available});
+            long availableBorrowable = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+            long totalBorrowable = (row.length > 3 && row[3] != null) ? ((Number) row[3]).longValue() : total;
+            long readingRoom = (row.length > 4 && row[4] != null)
+                    ? ((Number) row[4]).longValue()
+                    : Math.max(0L, total - totalBorrowable);
+            copiesByDoc.put(docId, new long[]{total, availableBorrowable, totalBorrowable, readingRoom});
         }
 
         Set<UUID> docsWithDigital = new HashSet<>(
@@ -103,7 +107,7 @@ public class CatalogServiceImpl implements CatalogService {
 
         return PageResponse.from(page, doc -> {
             UUID id = doc.getId();
-            long[] counts = copiesByDoc.getOrDefault(id, new long[]{0L, 0L});
+            long[] counts = copiesByDoc.getOrDefault(id, new long[]{0L, 0L, 0L, 0L});
             return DocumentSummaryDto.builder()
                     .id(id)
                     .title(doc.getTitle())
@@ -114,6 +118,9 @@ public class CatalogServiceImpl implements CatalogService {
                     .publicationYear(doc.getPublicationYear())
                     .totalPhysicalCopies(counts[0])
                     .availablePhysicalCopies(counts[1])
+                    .totalBorrowableCopies(counts[2])
+                    .availableBorrowableCopies(counts[1])
+                    .readingRoomCopies(counts[3])
                     .hasDigitalCopy(docsWithDigital.contains(id))
                     .build();
         });
@@ -139,13 +146,18 @@ public class CatalogServiceImpl implements CatalogService {
                         .shelfLocation(copy.getShelfLocation())
                         .status(copy.getStatus())
                         .condition(copy.getCondition())
+                        .isBorrowable(copy.isBorrowableCopy())
                         .accessionDate(copy.getAccessionDate())
                         .lastInventoryDate(copy.getLastInventoryDate())
                         .build())
                 .toList();
-        long availablePhysicalCopies = copies.stream()
-                .filter(copy -> AVAILABLE.equalsIgnoreCase(copy.getStatus()))
+        long totalBorrowableCopies = copies.stream()
+                .filter(PhysicalCopy::isBorrowableCopy)
                 .count();
+        long availableBorrowableCopies = copies.stream()
+                .filter(copy -> copy.isBorrowableCopy() && AVAILABLE.equalsIgnoreCase(copy.getStatus()))
+                .count();
+        long readingRoomCopies = copies.size() - totalBorrowableCopies;
 
         SecurityUtils.getCurrentUserDetails()
                 .ifPresent(u -> eventPublisher.publishEvent(InteractionRecordedEvent.viewDetail(u.getId(), doc.getId())));
@@ -168,7 +180,10 @@ public class CatalogServiceImpl implements CatalogService {
                 .departmentIds(departments.stream().map(d -> d.getDepartment().getId()).toList())
                 .departmentNames(departments.stream().map(d -> d.getDepartment().getName()).toList())
                 .totalPhysicalCopies(copies.size())
-                .availablePhysicalCopies(availablePhysicalCopies)
+                .availablePhysicalCopies(availableBorrowableCopies)
+                .totalBorrowableCopies(totalBorrowableCopies)
+                .availableBorrowableCopies(availableBorrowableCopies)
+                .readingRoomCopies(readingRoomCopies)
                 .physicalCopies(physicalCopyDtos)
                 .hasDigitalCopy(digital.isPresent())
                 .digitalCopyId(digital.map(DigitalCopy::getId).orElse(null))

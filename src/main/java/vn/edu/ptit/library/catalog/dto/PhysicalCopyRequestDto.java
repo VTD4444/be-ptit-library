@@ -27,4 +27,5 @@ public class PhysicalCopyRequestDto {
     private String shelfLocation;
     private String status;
     private String condition;
+    private Boolean isBorrowable;
 }

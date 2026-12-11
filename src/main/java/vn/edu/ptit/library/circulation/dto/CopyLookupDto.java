@@ -26,6 +26,8 @@ public class CopyLookupDto {
     private String shelfLocation;
     /** AVAILABLE, BORROWED, RESERVED, DAMAGED, LOST, ... */
     private String status;
+    /** true = Sach muon (phong muon); false = Sach doc tai cho (phong doc). */
+    private Boolean isBorrowable;
 
     private UUID documentId;
     private String documentTitle;

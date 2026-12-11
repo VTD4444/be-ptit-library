@@ -23,6 +23,7 @@ public class PhysicalCopyDto {
     private String shelfLocation;
     private String status;
     private String condition;
+    private Boolean isBorrowable;
     private OffsetDateTime accessionDate;
     private OffsetDateTime lastInventoryDate;
 

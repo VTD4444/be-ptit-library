@@ -25,7 +25,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/holds")
 @RequiredArgsConstructor
-@Tag(name = "Holds", description = "Nghiep vu dat truoc sach (Hold Queue) khi kho het ban giay san sang")
+@Tag(name = "Holds", description = "Nghiep vu giu sach & dat truoc sach (Hold Queue) cho sach muon")
 public class HoldController {
 
     private final CirculationService circulationService;
@@ -33,12 +33,17 @@ public class HoldController {
     @PostMapping
     @PreAuthorize("hasAnyRole('READER', 'LIBRARIAN', 'ADMIN')")
     @Operation(
-            summary = "Dat truoc sach khi het ban giay (Reader)",
-            description = "Truyen ID cua dau sach can dat (documentId). "
-                    + "Tra ve vi tri trong hang cho va ngay du kien co the nhan sach."
+            summary = "Giu sach ngay khi con ban muon san hoac dat truoc vao hang cho khi het sach (Reader)",
+            description = "Truyen ID cua dau sach can giu/dat (documentId). "
+                    + "Neu con sach muon san, he thong giu ngay 1 ban (READY_FOR_PICKUP) den han nhan; "
+                    + "neu da het sach muon san, he thong xep vao hang cho (WAITING)."
     )
     public ApiResponse<HoldResponseDto> placeHold(@Valid @RequestBody HoldRequestDto request) {
-        return ApiResponse.success("Dat truoc sach thanh cong", circulationService.placeHold(request));
+        HoldResponseDto result = circulationService.placeHold(request);
+        String msg = "READY_FOR_PICKUP".equalsIgnoreCase(result.getStatus())
+                ? "Giữ sách thành công, vui lòng đến quầy nhận trước hạn"
+                : "Đặt trước sách vào hàng chờ thành công";
+        return ApiResponse.success(msg, result);
     }
 
     @GetMapping

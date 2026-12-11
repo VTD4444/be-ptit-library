@@ -104,6 +104,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
                 .shelfLocation(request.getShelfLocation())
                 .status(status != null ? status : PhysicalCopyStatus.AVAILABLE.name())
                 .condition(request.getCondition())
+                .isBorrowable(request.getIsBorrowable() != null ? request.getIsBorrowable() : Boolean.TRUE)
                 .accessionDate(OffsetDateTime.now())
                 .build();
 
@@ -129,6 +130,14 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
         copy.setCallNumber(request.getCallNumber());
         copy.setShelfLocation(request.getShelfLocation());
         copy.setCondition(request.getCondition());
+
+        if (request.getIsBorrowable() != null && !request.getIsBorrowable().equals(copy.isBorrowableCopy())) {
+            if (!request.getIsBorrowable() && CIRCULATION_STATUSES.contains(copy.getStatus())) {
+                throw new AppException(ErrorCode.INVALID_REQUEST,
+                        "Không thể chuyển bản sách đang được mượn hoặc đang giữ sang loại sách đọc tại chỗ");
+            }
+            copy.setIsBorrowable(request.getIsBorrowable());
+        }
 
         String status = parseStatus(request.getStatus());
         if (status != null && !status.equals(copy.getStatus())) {
@@ -199,6 +208,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
                 .shelfLocation(copy.getShelfLocation())
                 .status(copy.getStatus())
                 .condition(copy.getCondition())
+                .isBorrowable(copy.isBorrowableCopy())
                 .accessionDate(copy.getAccessionDate())
                 .lastInventoryDate(copy.getLastInventoryDate());
 

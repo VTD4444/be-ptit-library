@@ -90,7 +90,7 @@ public class SearchServiceImpl implements SearchService {
         logSearch(request.getQuery(), results.isEmpty() ? 0.0 : results.get(0).score(), results.size());
 
         return results.stream().map(r -> {
-            List<PhysicalCopy> copies = physicalCopyRepository.findAvailableCopiesByDocumentId(r.documentId());
+            List<PhysicalCopy> copies = physicalCopyRepository.findAvailableBorrowableCopiesByDocumentId(r.documentId());
             String shelfLocation = copies.isEmpty() ? null : copies.get(0).getShelfLocation();
 
             return ContentSearchResultDto.builder()

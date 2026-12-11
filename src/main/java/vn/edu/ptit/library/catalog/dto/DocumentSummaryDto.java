@@ -26,5 +26,8 @@ public class DocumentSummaryDto {
 
     private long totalPhysicalCopies;
     private long availablePhysicalCopies;
+    private long totalBorrowableCopies;
+    private long availableBorrowableCopies;
+    private long readingRoomCopies;
     private boolean hasDigitalCopy;
 }

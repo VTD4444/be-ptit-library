@@ -77,6 +77,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Slf4j
@@ -146,19 +147,40 @@ public class CirculationServiceImpl implements CirculationService {
         long currentActiveLoans = circulationRepository.countByUserIdAndReturnDateIsNull(user.getId());
         List<BorrowedItemDto> borrowedItems = new ArrayList<>();
 
-        Set<String> uniqueBarcodes = new LinkedHashSet<>();
+        // Sap xep ma vach theo thu tu xac dinh de tranh deadlock khi nhieu phien cung muon nhieu cuon
+        Set<String> uniqueBarcodes = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (String bc : request.getBarcodes()) {
             if (StringUtils.hasText(bc)) {
                 uniqueBarcodes.add(bc.trim());
             }
         }
 
+        // Thu tu khoa nhat quan tren toan he thong: Document (FOR UPDATE) -> PhysicalCopy (FOR UPDATE)
+        // Chi doc scalar documentId truoc khi khoa de tranh nap entity PhysicalCopy cu vao Hibernate L1 cache
+        Set<UUID> documentIdsToLock = new TreeSet<>();
+        for (String barcode : uniqueBarcodes) {
+            UUID docId = physicalCopyRepository.findDocumentIdByBarcode(barcode)
+                    .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND,
+                            "Không tìm thấy cuốn sách với mã vạch: " + barcode));
+            documentIdsToLock.add(docId);
+        }
+        for (UUID docId : documentIdsToLock) {
+            Document lockedDoc = documentRepository.findByIdForUpdate(docId)
+                    .orElseThrow(() -> new AppException(ErrorCode.DOCUMENT_NOT_FOUND));
+            expireOverduePickupsForDocument(lockedDoc, now);
+        }
+
         Set<UUID> batchDocumentIds = new HashSet<>();
 
         for (String barcode : uniqueBarcodes) {
-            PhysicalCopy copy = physicalCopyRepository.findByBarcode(barcode)
+            PhysicalCopy copy = physicalCopyRepository.findByBarcodeForUpdate(barcode)
                     .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND,
                             "Không tìm thấy cuốn sách với mã vạch: " + barcode));
+
+            if (!copy.isBorrowableCopy()) {
+                throw new AppException(ErrorCode.COPY_NOT_BORROWABLE,
+                        "Cuốn sách " + barcode + " thuộc phòng đọc tại chỗ, không được phép mượn về");
+            }
 
             Document document = copy.getDocument();
 
@@ -228,7 +250,7 @@ public class CirculationServiceImpl implements CirculationService {
                     .build();
 
             copy.setStatus(PhysicalCopyStatus.BORROWED.name());
-            physicalCopyRepository.save(copy);
+            physicalCopyRepository.saveAndFlush(copy);
 
             Circulation savedCirculation = circulationRepository.save(circulation);
             eventPublisher.publishEvent(InteractionRecordedEvent.borrow(user.getId(), document.getId()));
@@ -265,7 +287,13 @@ public class CirculationServiceImpl implements CirculationService {
     })
     public ReturnResponseDto returnBook(ReturnRequestDto request) {
         String barcode = request.getBarcode().trim();
-        PhysicalCopy copy = physicalCopyRepository.findByBarcode(barcode)
+        UUID docId = physicalCopyRepository.findDocumentIdByBarcode(barcode)
+                .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND,
+                        "Không tìm thấy cuốn sách với mã vạch: " + barcode));
+
+        documentRepository.findByIdForUpdate(docId);
+
+        PhysicalCopy copy = physicalCopyRepository.findByBarcodeForUpdate(barcode)
                 .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND,
                         "Không tìm thấy cuốn sách với mã vạch: " + barcode));
 
@@ -476,7 +504,7 @@ public class CirculationServiceImpl implements CirculationService {
             copy.setStatus(PhysicalCopyStatus.LOST.name());
         } else if (effectiveCondition == BookReturnCondition.DAMAGED) {
             copy.setStatus(PhysicalCopyStatus.DAMAGED.name());
-        } else {
+        } else if (copy.isBorrowableCopy()) {
             Optional<HoldQueue> waitingHoldOpt = holdQueueRepository
                     .findFirstByDocumentIdAndStatusOrderByQueuePositionAsc(document.getId(), HoldStatus.WAITING.name());
 
@@ -484,12 +512,7 @@ public class CirculationServiceImpl implements CirculationService {
                 HoldQueue nextHold = waitingHoldOpt.get();
                 Integer oldPos = nextHold.getQueuePosition();
 
-                LoanPolicy policy = loanPolicyRepository
-                        .findByUserTypeAndDocType(nextHold.getUser().getUserType(), document.getDocType())
-                        .orElse(null);
-                int holdExpiryDays = (policy != null && policy.getHoldExpiryDays() != null)
-                        ? policy.getHoldExpiryDays()
-                        : DEFAULT_HOLD_EXPIRY_DAYS;
+                int holdExpiryDays = resolveHoldExpiryDays(nextHold.getUser(), document);
 
                 nextHold.setStatus(HoldStatus.READY_FOR_PICKUP.name());
                 nextHold.setPhysicalCopy(copy);
@@ -518,6 +541,8 @@ public class CirculationServiceImpl implements CirculationService {
             } else {
                 copy.setStatus(PhysicalCopyStatus.AVAILABLE.name());
             }
+        } else {
+            copy.setStatus(PhysicalCopyStatus.AVAILABLE.name());
         }
 
         physicalCopyRepository.save(copy);
@@ -579,11 +604,11 @@ public class CirculationServiceImpl implements CirculationService {
         PhysicalCopy copy = circulation.getPhysicalCopy();
         Document document = copy.getDocument();
 
-        // Neu dau sach dang co ban doc khac xep hang cho va kho da het ban AVAILABLE thi khong cho gia han
+        // Neu dau sach dang co ban doc khac xep hang cho va kho da het sach muon AVAILABLE thi khong cho gia han
         long waitingHolds = holdQueueRepository.countByDocumentIdAndStatus(document.getId(), HoldStatus.WAITING.name());
-        long availableCopies = physicalCopyRepository.countByDocumentIdAndStatus(
+        long availableBorrowableCopies = physicalCopyRepository.countByDocumentIdAndStatusAndIsBorrowableTrue(
                 document.getId(), PhysicalCopyStatus.AVAILABLE.name());
-        if (waitingHolds > 0 && availableCopies == 0) {
+        if (waitingHolds > 0 && availableBorrowableCopies == 0) {
             throw new AppException(ErrorCode.CANNOT_RENEW_ON_HOLD);
         }
 
@@ -789,19 +814,38 @@ public class CirculationServiceImpl implements CirculationService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public HoldResponseDto placeHold(HoldRequestDto request) {
         UUID userId = SecurityUtils.getCurrentUserIdOrThrow();
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
-        Document document = documentRepository.findById(request.getDocumentId())
+        if ("LOCKED".equalsIgnoreCase(user.getStatus()) || "INACTIVE".equalsIgnoreCase(user.getStatus())) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Tài khoản bạn đọc hiện đang bị khóa hoặc ngừng hoạt động");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        if (user.getCardExpiry() != null && user.getCardExpiry().isBefore(now)) {
+            throw new AppException(ErrorCode.USER_CARD_EXPIRED);
+        }
+
+        // Khoa bi quan tren Document de tuan tu hoa tranh chap khi nhieu nguoi cung giu/muon cuon cuoi cung
+        Document document = documentRepository.findByIdForUpdate(request.getDocumentId())
                 .orElseThrow(() -> new AppException(ErrorCode.DOCUMENT_NOT_FOUND));
 
-        long availableCopies = physicalCopyRepository.countByDocumentIdAndStatus(
-                document.getId(), PhysicalCopyStatus.AVAILABLE.name());
-        if (availableCopies > 0) {
-            throw new AppException(ErrorCode.HOLD_NOT_ALLOWED_WHEN_AVAILABLE);
+        long totalBorrowableCopies = physicalCopyRepository.countByDocumentIdAndIsBorrowableTrue(document.getId());
+        if (totalBorrowableCopies <= 0) {
+            throw new AppException(ErrorCode.NO_BORROWABLE_COPIES,
+                    "Tài liệu \"" + document.getTitle() + "\" không có bản sách mượn để giữ hoặc đặt trước");
         }
+
+        // Giai phong ngay cac luot giu da qua han cua dau sach nay truoc khi phan bo ban moi
+        expireOverduePickupsForDocument(document, now);
 
         if (circulationRepository.isUserCurrentlyBorrowingDocument(userId, document.getId())) {
             throw new AppException(ErrorCode.ALREADY_BORROWING_DOCUMENT);
@@ -811,8 +855,58 @@ public class CirculationServiceImpl implements CirculationService {
             throw new AppException(ErrorCode.HOLD_ALREADY_EXISTS);
         }
 
+        // Chi kiem tra va khoa cac ban SACH MUON (is_borrowable = true) dang AVAILABLE
+        List<PhysicalCopy> availableBorrowableCopies =
+                physicalCopyRepository.findAvailableBorrowableCopiesForUpdate(document.getId());
+
+        if (!availableBorrowableCopies.isEmpty()) {
+            PhysicalCopy reservedCopy = availableBorrowableCopies.get(0);
+            reservedCopy.setStatus(PhysicalCopyStatus.RESERVED.name());
+            physicalCopyRepository.saveAndFlush(reservedCopy);
+
+            int holdExpiryDays = resolveHoldExpiryDays(user, document);
+            OffsetDateTime pickupDeadline = now.plusDays(holdExpiryDays);
+
+            HoldQueue hold = HoldQueue.builder()
+                    .user(user)
+                    .document(document)
+                    .physicalCopy(reservedCopy)
+                    .queuePosition(null)
+                    .requestDate(now)
+                    .readyDate(now)
+                    .pickupDeadline(pickupDeadline)
+                    .status(HoldStatus.READY_FOR_PICKUP.name())
+                    .build();
+
+            HoldQueue savedHold = holdQueueRepository.save(hold);
+
+            notificationService.queueNotification(
+                    userId,
+                    null,
+                    savedHold.getId(),
+                    "IN_APP",
+                    "HOLD_READY",
+                    String.format("Bạn đã giữ thành công tài liệu \"%s\" (mã vạch %s). Vui lòng đến quầy nhận trực tiếp trước hết ngày %s.",
+                            document.getTitle(),
+                            reservedCopy.getBarcode(),
+                            pickupDeadline.toLocalDate())
+            );
+
+            return HoldResponseDto.builder()
+                    .holdId(savedHold.getId())
+                    .documentId(document.getId())
+                    .documentTitle(document.getTitle())
+                    .queuePosition(null)
+                    .requestDate(now)
+                    .readyDate(now)
+                    .pickupDeadline(pickupDeadline)
+                    .barcode(reservedCopy.getBarcode())
+                    .shelfLocation(reservedCopy.getShelfLocation())
+                    .status(savedHold.getStatus())
+                    .build();
+        }
+
         int nextPosition = holdQueueRepository.getNextQueuePosition(document.getId());
-        OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime estimatedAvailableDate = calculateEstimatedAvailableDate(document.getId(), nextPosition, now);
 
         HoldQueue hold = HoldQueue.builder()
@@ -849,6 +943,12 @@ public class CirculationServiceImpl implements CirculationService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public HoldCancelResponseDto cancelHold(Long holdId, String cancelReason) {
         HoldQueue hold = holdQueueRepository.findById(holdId)
                 .orElseThrow(() -> new AppException(ErrorCode.HOLD_NOT_FOUND));
@@ -863,6 +963,11 @@ public class CirculationServiceImpl implements CirculationService {
                     "Bạn đọc không có quyền hủy yêu cầu đặt trước của người khác");
         }
 
+        Document document = hold.getDocument();
+        if (document != null && document.getId() != null) {
+            documentRepository.findByIdForUpdate(document.getId());
+        }
+
         String currentStatus = hold.getStatus();
         if (!HoldStatus.WAITING.name().equalsIgnoreCase(currentStatus)
                 && !HoldStatus.READY_FOR_PICKUP.name().equalsIgnoreCase(currentStatus)) {
@@ -872,7 +977,6 @@ public class CirculationServiceImpl implements CirculationService {
 
         Integer oldPosition = hold.getQueuePosition();
         PhysicalCopy reservedCopy = hold.getPhysicalCopy();
-        Document document = hold.getDocument();
         OffsetDateTime now = OffsetDateTime.now();
 
         hold.setStatus(HoldStatus.CANCELLED.name());
@@ -883,7 +987,9 @@ public class CirculationServiceImpl implements CirculationService {
         if (HoldStatus.WAITING.name().equalsIgnoreCase(currentStatus) && oldPosition != null) {
             holdQueueRepository.decrementQueuePositionsAfter(document.getId(), oldPosition);
         } else if (HoldStatus.READY_FOR_PICKUP.name().equalsIgnoreCase(currentStatus) && reservedCopy != null) {
-            passReservedCopyToNext(reservedCopy, document, now);
+            PhysicalCopy lockedCopy = physicalCopyRepository.findByIdForUpdate(reservedCopy.getId())
+                    .orElse(reservedCopy);
+            passReservedCopyToNext(lockedCopy, document, now);
         }
 
         return HoldCancelResponseDto.builder()
@@ -938,49 +1044,119 @@ public class CirculationServiceImpl implements CirculationService {
 
     @Override
     @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CATALOG_SEARCH, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.DOCUMENT_DETAILS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.SIMILAR_BOOKS, allEntries = true),
+            @CacheEvict(cacheNames = CacheConfig.ANALYTICS_OVERVIEW, allEntries = true)
+    })
     public int expireOverduePickups() {
         OffsetDateTime now = OffsetDateTime.now();
         List<HoldQueue> expired = holdQueueRepository.findReadyHoldsPastPickupDeadline(now);
         for (HoldQueue hold : expired) {
-            PhysicalCopy reservedCopy = hold.getPhysicalCopy();
-            hold.setStatus(HoldStatus.EXPIRED.name());
-            hold.setCancelReason("Quá hạn nhận sách đặt trước");
-            holdQueueRepository.save(hold);
-
-            // Chi nhuong ban sach khi no van dang duoc giu (thu thu co the da doi trang thai thu cong)
-            if (reservedCopy != null
-                    && PhysicalCopyStatus.RESERVED.name().equalsIgnoreCase(reservedCopy.getStatus())) {
-                passReservedCopyToNext(reservedCopy, hold.getDocument(), now);
+            Document doc = hold.getDocument();
+            if (doc != null && doc.getId() != null) {
+                documentRepository.findByIdForUpdate(doc.getId());
             }
-            log.info("Hold {} het han nhan sach (han {}), ban sao {}",
-                    hold.getId(), hold.getPickupDeadline(), reservedCopy != null ? reservedCopy.getBarcode() : null);
+            expireSingleReadyHold(hold, doc, now);
         }
         return expired.size();
+    }
+
+    /**
+     * Giai phong ngay cac luot READY_FOR_PICKUP da qua han cua 1 dau sach (goi khi da giu khoa Document).
+     */
+    private void expireOverduePickupsForDocument(Document document, OffsetDateTime now) {
+        if (document == null || document.getId() == null) {
+            return;
+        }
+        List<HoldQueue> expired = holdQueueRepository.findReadyHoldsPastPickupDeadlineByDocument(document.getId(), now);
+        if (expired == null || expired.isEmpty()) {
+            return;
+        }
+        for (HoldQueue hold : expired) {
+            expireSingleReadyHold(hold, document, now);
+        }
+    }
+
+    private void expireSingleReadyHold(HoldQueue hold, Document document, OffsetDateTime now) {
+        if (!HoldStatus.READY_FOR_PICKUP.name().equalsIgnoreCase(hold.getStatus())) {
+            return;
+        }
+        PhysicalCopy reservedCopy = hold.getPhysicalCopy();
+        hold.setStatus(HoldStatus.EXPIRED.name());
+        hold.setCancelReason("Quá hạn nhận sách đặt trước");
+        holdQueueRepository.save(hold);
+
+        // Chi nhuong ban sach khi no van dang duoc giu (thu thu co the da doi trang thai thu cong)
+        if (reservedCopy != null
+                && PhysicalCopyStatus.RESERVED.name().equalsIgnoreCase(reservedCopy.getStatus())) {
+            PhysicalCopy lockedCopy = physicalCopyRepository.findByIdForUpdate(reservedCopy.getId())
+                    .orElse(reservedCopy);
+            if (PhysicalCopyStatus.RESERVED.name().equalsIgnoreCase(lockedCopy.getStatus())) {
+                passReservedCopyToNext(lockedCopy, document, now);
+            }
+        }
+        log.info("Hold {} het han nhan sach (han {}), ban sao {}",
+                hold.getId(), hold.getPickupDeadline(), reservedCopy != null ? reservedCopy.getBarcode() : null);
     }
 
     /**
      * Ban sach dang giu (RESERVED) duoc giai phong: giu tiep cho nguoi dau hang cho, hoac tra ve ke (AVAILABLE).
      */
     private void passReservedCopyToNext(PhysicalCopy reservedCopy, Document document, OffsetDateTime now) {
+        if (!reservedCopy.isBorrowableCopy()) {
+            reservedCopy.setStatus(PhysicalCopyStatus.AVAILABLE.name());
+            physicalCopyRepository.saveAndFlush(reservedCopy);
+            return;
+        }
+
         Optional<HoldQueue> nextWaitingOpt = holdQueueRepository
                 .findFirstByDocumentIdAndStatusOrderByQueuePositionAsc(document.getId(), HoldStatus.WAITING.name());
 
         if (nextWaitingOpt.isPresent()) {
             HoldQueue nextWaiting = nextWaitingOpt.get();
             Integer nextPos = nextWaiting.getQueuePosition();
+            int holdExpiryDays = resolveHoldExpiryDays(nextWaiting.getUser(), document);
+            OffsetDateTime pickupDeadline = now.plusDays(holdExpiryDays);
+
             nextWaiting.setStatus(HoldStatus.READY_FOR_PICKUP.name());
             nextWaiting.setPhysicalCopy(reservedCopy);
             nextWaiting.setReadyDate(now);
-            nextWaiting.setPickupDeadline(now.plusDays(DEFAULT_HOLD_EXPIRY_DAYS));
+            nextWaiting.setPickupDeadline(pickupDeadline);
             holdQueueRepository.save(nextWaiting);
 
             if (nextPos != null) {
                 holdQueueRepository.decrementQueuePositionsAfter(document.getId(), nextPos);
             }
+
+            notificationService.queueNotification(
+                    nextWaiting.getUser().getId(),
+                    null,
+                    nextWaiting.getId(),
+                    "IN_APP",
+                    "HOLD_READY",
+                    String.format("Tài liệu \"%s\" (mã vạch %s) đã sẵn sàng nhận tại quầy đến hết ngày %s.",
+                            document.getTitle(),
+                            reservedCopy.getBarcode(),
+                            pickupDeadline.toLocalDate())
+            );
         } else {
             reservedCopy.setStatus(PhysicalCopyStatus.AVAILABLE.name());
-            physicalCopyRepository.save(reservedCopy);
+            physicalCopyRepository.saveAndFlush(reservedCopy);
         }
+    }
+
+    private int resolveHoldExpiryDays(User reader, Document document) {
+        if (reader == null || document == null) {
+            return DEFAULT_HOLD_EXPIRY_DAYS;
+        }
+        LoanPolicy policy = loanPolicyRepository
+                .findByUserTypeAndDocType(reader.getUserType(), document.getDocType())
+                .orElse(null);
+        return (policy != null && policy.getHoldExpiryDays() != null && policy.getHoldExpiryDays() > 0)
+                ? policy.getHoldExpiryDays()
+                : DEFAULT_HOLD_EXPIRY_DAYS;
     }
 
     private static boolean isActiveHold(String status) {
@@ -1089,6 +1265,7 @@ public class CirculationServiceImpl implements CirculationService {
                 .callNumber(copy.getCallNumber())
                 .shelfLocation(copy.getShelfLocation())
                 .status(copy.getStatus())
+                .isBorrowable(copy.isBorrowableCopy())
                 .documentId(doc.getId())
                 .documentTitle(doc.getTitle())
                 .authors(authors)

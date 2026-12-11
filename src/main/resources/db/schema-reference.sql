@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.physical_copies (
     shelf_location VARCHAR,
     status VARCHAR,
     condition VARCHAR,
+    is_borrowable BOOLEAN NOT NULL DEFAULT true,
     accession_date TIMESTAMPTZ,
     last_inventory_date TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

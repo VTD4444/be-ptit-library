@@ -19,8 +19,12 @@ public class HoldResponseDto {
     private Long holdId;
     private UUID documentId;
     private String documentTitle;
-    private int queuePosition;
+    private Integer queuePosition;
     private OffsetDateTime requestDate;
     private OffsetDateTime estimatedAvailableDate;
+    private OffsetDateTime readyDate;
+    private OffsetDateTime pickupDeadline;
+    private String barcode;
+    private String shelfLocation;
     private String status;
 }

@@ -38,6 +38,9 @@ public class DocumentDetailDto {
 
     private long totalPhysicalCopies;
     private long availablePhysicalCopies;
+    private long totalBorrowableCopies;
+    private long availableBorrowableCopies;
+    private long readingRoomCopies;
     private List<PhysicalCopyDto> physicalCopies;
 
     private boolean hasDigitalCopy;
