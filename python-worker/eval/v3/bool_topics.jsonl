@@ -1,0 +1,30 @@
+{"id": "H01", "category": "AND", "query": "kruskal AND prim", "intent": "Nhắc tới cả Kruskal và Prim."}
+{"id": "H02", "category": "AND", "query": "rsa AND \"chữ ký số\"", "intent": "Nhắc RSA và chữ ký số."}
+{"id": "H03", "category": "OR", "query": "dijkstra OR floyd", "intent": "Nhắc Dijkstra hoặc Floyd."}
+{"id": "H04", "category": "OR", "query": "\"lạm phát\" OR \"thất nghiệp\"", "intent": "Nhắc lạm phát hoặc thất nghiệp."}
+{"id": "H05", "category": "NOT", "query": "\"đồ thị\" AND dijkstra NOT floyd", "intent": "Đồ thị và Dijkstra, không nhắc Floyd."}
+{"id": "H06", "category": "NOT", "query": "marketing NOT \"mạng xã hội\"", "intent": "Marketing nhưng không nhắc mạng xã hội."}
+{"id": "H07", "category": "Cụm từ", "query": "\"cây nhị phân tìm kiếm\"", "intent": "Chứa đúng cụm \"cây nhị phân tìm kiếm\"."}
+{"id": "H08", "category": "Cụm từ", "query": "\"chuỗi cung ứng\"", "intent": "Chứa đúng cụm \"chuỗi cung ứng\"."}
+{"id": "H09", "category": "Cụm từ", "query": "\"tấn công từ chối dịch vụ\"", "intent": "Chứa đúng cụm 5 âm tiết."}
+{"id": "H10", "category": "Lồng ngoặc", "query": "(\"ngăn xếp\" OR \"hàng đợi\") AND \"đệ quy\"", "intent": "Ngăn xếp hoặc hàng đợi, kèm đệ quy."}
+{"id": "H11", "category": "Lồng ngoặc + NOT", "query": "java AND (tcp OR udp) NOT android", "intent": "Java và TCP/UDP, loại tài liệu nhắc Android."}
+{"id": "H12", "category": "Lồng ngoặc", "query": "\"lãi suất\" AND (\"lạm phát\" OR \"chiết khấu\")", "intent": "Lãi suất kèm lạm phát hoặc chiết khấu."}
+{"id": "H13", "category": "AND 3 vế", "query": "transistor AND \"khuếch đại\" AND \"điều chế\"", "intent": "Cả ba khái niệm."}
+{"id": "H14", "category": "NOT + ngoặc", "query": "\"khách hàng\" NOT (\"quảng cáo\" OR marketing)", "intent": "Khách hàng, không nhắc quảng cáo hay marketing."}
+{"id": "H15", "category": "OR cụm từ tiếng Anh", "query": "\"binary search\" OR \"linked list\"", "intent": "Một trong hai cụm tiếng Anh."}
+{"id": "H16", "category": "Chuẩn hóa từ tiếng Anh", "query": "algorithms AND firewall", "intent": "Dạng số nhiều/số ít tiếng Anh."}
+{"id": "H17", "category": "Đồng nghĩa", "query": "csdl AND sql", "intent": "Viết tắt csdl tương đương \"cơ sở dữ liệu\"."}
+{"id": "H18", "category": "Đồng nghĩa trong cụm từ", "query": "\"giải thuật\" AND \"quy hoạch động\"", "intent": "Giải thuật ~ thuật toán."}
+{"id": "H19", "category": "AND + NOT cụm từ", "query": "\"tuyển dụng\" NOT \"nhân lực\"", "intent": "Tuyển dụng, không nhắc nhân lực."}
+{"id": "H20", "category": "Biên: chỉ có NOT", "query": "NOT \"đồ thị\"", "intent": "Chỉ có NOT: phần bù trên toàn phạm vi."}
+{"id": "H21", "category": "Biên: toán tử chữ thường", "query": "kruskal and prim", "intent": "Người dùng gõ and thường; ý định là AND.", "oracle": "kruskal AND prim"}
+{"id": "H22", "category": "Biên: AND ngầm định", "query": "java socket", "intent": "Hai từ không toán tử: ý định là AND, hệ thống coi là truy vấn thường.", "oracle": "java AND socket"}
+{"id": "H23", "category": "Biên: từ ghép không ngoặc kép", "query": "cây khung AND kruskal", "intent": "Từ ghép không đặt trong ngoặc kép."}
+{"id": "H24", "category": "Biên: không có đáp án", "query": "docker AND kubernetes", "intent": "Không tài liệu nào thỏa."}
+{"id": "H25", "category": "Biên: gõ không dấu", "query": "\"cay khung\" AND kruskal", "intent": "Gõ thiếu dấu; ý định là \"cây khung\".", "oracle": "\"cây khung\" AND kruskal"}
+{"id": "R01", "category": "Xếp hạng", "query": "\"quy hoạch động\" AND (\"bảng phương án\" OR \"truy hồi\")", "intent": "Xếp hạng trong tập lọc, so với truy vấn tự do D01.", "link": "D01"}
+{"id": "R02", "category": "Xếp hạng", "query": "rsa AND (\"khóa công khai\" OR \"khóa riêng\")", "intent": "So với B06.", "link": "B06"}
+{"id": "R03", "category": "Xếp hạng", "query": "\"thương hiệu\" AND (\"tài sản\" OR \"giá trị\")", "intent": "So với D03.", "link": "D03"}
+{"id": "R04", "category": "Xếp hạng", "query": "\"lập lịch\" AND (\"round robin\" OR fcfs OR sjf)", "intent": "So với B11.", "link": "B11"}
+{"id": "R05", "category": "Xếp hạng", "query": "\"sắp xếp\" AND (quicksort OR \"sắp xếp nhanh\" OR \"sắp xếp trộn\")", "intent": "So với C01.", "link": "C01"}

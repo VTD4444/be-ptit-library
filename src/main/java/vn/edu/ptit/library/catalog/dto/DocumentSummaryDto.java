@@ -23,6 +23,7 @@ public class DocumentSummaryDto {
     private String abstractText;
     private String docType;
     private Integer publicationYear;
+    private String publisher;
 
     private long totalPhysicalCopies;
     private long availablePhysicalCopies;

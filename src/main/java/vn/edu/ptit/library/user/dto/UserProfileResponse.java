@@ -28,6 +28,7 @@ public class UserProfileResponse {
     private String departmentName;
     private Integer enrollmentYear;
     private String status;
+    private String lockReason;
     private OffsetDateTime cardExpiry;
     private Long debt;
 }

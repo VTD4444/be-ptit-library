@@ -11,7 +11,11 @@ import vn.edu.ptit.library.circulation.repository.CirculationFineRepository;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
 import vn.edu.ptit.library.common.exception.AppException;
+import vn.edu.ptit.library.common.enums.UserRole;
+import vn.edu.ptit.library.common.enums.UserStatus;
 import vn.edu.ptit.library.common.exception.ErrorCode;
+import vn.edu.ptit.library.common.util.SecurityUtils;
+import vn.edu.ptit.library.security.CustomUserDetails;
 import vn.edu.ptit.library.user.dto.UpdateProfileRequest;
 import vn.edu.ptit.library.user.dto.UpdateUserStatusRequest;
 import vn.edu.ptit.library.user.dto.UserDto;
@@ -68,6 +72,7 @@ public class UserServiceImpl implements UserService {
                 .departmentName(user.getDepartment() != null ? user.getDepartment().getName() : null)
                 .enrollmentYear(user.getEnrollmentYear())
                 .status(user.getStatus())
+                .lockReason(user.getLockReason())
                 .cardExpiry(user.getCardExpiry())
                 .debt(debt != null ? debt : 0L)
                 .build();
@@ -136,6 +141,7 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
         String newStatus = request.getStatus().trim().toUpperCase();
+        guardStatusChange(user, newStatus);
         user.setStatus(newStatus);
         if ("LOCKED".equalsIgnoreCase(newStatus) || "BLOCKED".equalsIgnoreCase(newStatus)) {
             user.setLockReason(request.getReason());
@@ -144,6 +150,30 @@ public class UserServiceImpl implements UserService {
         }
 
         userRepository.save(user);
+    }
+
+    private void guardStatusChange(User target, String newStatus) {
+        if (!UserStatus.ACTIVE.name().equals(newStatus) && !UserStatus.LOCKED.name().equals(newStatus)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Trạng thái chỉ được là ACTIVE hoặc LOCKED");
+        }
+        CustomUserDetails current = SecurityUtils.getCurrentUserDetails()
+                .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+        if (target.getId().equals(current.getId())) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Không thể tự đổi trạng thái tài khoản của chính mình");
+        }
+        boolean targetIsStaff = !UserRole.READER.name().equalsIgnoreCase(target.getRole());
+        if (targetIsStaff && !UserRole.ADMIN.name().equalsIgnoreCase(current.getRole())) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Chỉ quản trị viên được khoá hoặc mở khoá tài khoản nhân viên");
+        }
+        if (UserStatus.LOCKED.name().equals(newStatus) && isLastActiveAdmin(target)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Không thể khoá quản trị viên đang hoạt động cuối cùng");
+        }
+    }
+
+    private boolean isLastActiveAdmin(User user) {
+        return UserRole.ADMIN.name().equalsIgnoreCase(user.getRole())
+                && UserStatus.ACTIVE.name().equalsIgnoreCase(user.getStatus())
+                && userRepository.countByRoleAndStatus(UserRole.ADMIN.name(), UserStatus.ACTIVE.name()) <= 1;
     }
 
     private UserDto toDto(User user) {

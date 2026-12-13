@@ -116,6 +116,7 @@ public class CatalogServiceImpl implements CatalogService {
                     .abstractText(doc.getAbstractText())
                     .docType(doc.getDocType())
                     .publicationYear(doc.getPublicationYear())
+                    .publisher(doc.getPublisher())
                     .totalPhysicalCopies(counts[0])
                     .availablePhysicalCopies(counts[1])
                     .totalBorrowableCopies(counts[2])

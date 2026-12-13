@@ -1,0 +1,2 @@
+# Chi dung cho danh gia (python -m eval.ir_eval)
+ir-measures==0.4.3

@@ -56,6 +56,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import vn.edu.ptit.library.common.exception.AppException;
+import vn.edu.ptit.library.common.exception.ErrorCode;
 
 @ExtendWith(MockitoExtension.class)
 class CirculationServiceTest {
@@ -186,6 +190,31 @@ class CirculationServiceTest {
         assertEquals(3L, response.getCurrentActiveLoans());
         assertFalse(response.getWarnings().isEmpty());
         assertEquals(PhysicalCopyStatus.BORROWED.name(), copy1.getStatus());
+    }
+
+    @Test
+    void borrowBooks_withoutLoanPolicy_shouldRejectWithClearError() {
+        when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
+        when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(Collections.emptyList());
+        when(circulationRepository.countByUserIdAndReturnDateIsNull(reader.getId())).thenReturn(0L);
+        when(physicalCopyRepository.findDocumentIdByBarcode("893524480001")).thenReturn(Optional.of(document.getId()));
+        when(documentRepository.findByIdForUpdate(document.getId())).thenReturn(Optional.of(document));
+        when(physicalCopyRepository.findByBarcodeForUpdate("893524480001")).thenReturn(Optional.of(copy1));
+        when(holdQueueRepository.findByUserIdAndDocumentIdAndStatus(
+                reader.getId(), document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
+        when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK")).thenReturn(Optional.empty());
+
+        BorrowRequestDto request = BorrowRequestDto.builder()
+                .userCode("B21DCCN001")
+                .barcodes(List.of("893524480001"))
+                .build();
+
+        AppException ex = org.junit.jupiter.api.Assertions.assertThrows(AppException.class,
+                () -> circulationService.borrowBooks(request));
+        assertEquals(ErrorCode.LOAN_POLICY_NOT_CONFIGURED, ex.getErrorCode());
+        verify(circulationRepository, never()).save(any(Circulation.class));
     }
 
     @Test

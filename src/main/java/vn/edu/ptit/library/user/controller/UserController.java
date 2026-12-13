@@ -18,9 +18,11 @@ import vn.edu.ptit.library.common.dto.ApiResponse;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
 import vn.edu.ptit.library.common.util.SecurityUtils;
+import vn.edu.ptit.library.user.dto.StaffAccountRequests;
 import vn.edu.ptit.library.user.dto.UpdateProfileRequest;
 import vn.edu.ptit.library.user.dto.UserDto;
 import vn.edu.ptit.library.user.dto.UserProfileResponse;
+import vn.edu.ptit.library.user.service.StaffAccountService;
 import vn.edu.ptit.library.user.service.UserService;
 
 import java.util.UUID;
@@ -33,6 +35,7 @@ public class UserController {
 
     private final UserService userService;
     private final DocumentInteractionService documentInteractionService;
+    private final StaffAccountService staffAccountService;
 
     @GetMapping("/profile")
     @Operation(summary = "Xem thong tin ca nhan hien tai")
@@ -46,6 +49,13 @@ public class UserController {
     public ApiResponse<UserProfileResponse> updateProfile(@Valid @RequestBody UpdateProfileRequest request) {
         UUID currentUserId = SecurityUtils.getCurrentUserIdOrThrow();
         return ApiResponse.success("Cập nhật thông tin liên hệ thành công", userService.updateProfile(currentUserId, request));
+    }
+
+    @PutMapping("/me/password")
+    @Operation(summary = "Tu doi mat khau (can mat khau hien tai)")
+    public ApiResponse<Void> changeOwnPassword(@Valid @RequestBody StaffAccountRequests.ChangeOwnPassword request) {
+        staffAccountService.changeOwnPassword(SecurityUtils.getCurrentUserIdOrThrow(), request);
+        return ApiResponse.success("Đổi mật khẩu thành công", null);
     }
 
     @GetMapping("/me/favorites")

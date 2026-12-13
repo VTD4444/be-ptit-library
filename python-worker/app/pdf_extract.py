@@ -16,6 +16,7 @@ MAX_HEADING_LEN = 120
 # Dong lap lai tren >= 50% so trang (va it nhat 3 trang) duoc coi la header/footer
 BOILERPLATE_PAGE_RATIO = 0.5
 BOILERPLATE_MIN_PAGES = 3
+BOILERPLATE_EDGE_LINES = 3
 
 CHAPTER_RE = re.compile(r"^(chương|chuong|chapter|phần|phan|part)\s+([0-9]+|[ivxlcdm]+)\b", re.IGNORECASE)
 # Sau "Chuong 2" chi co the la het dong, dau phan cach hoac ten chuong viet hoa; "Chuong 2 de cap..." la cau van
@@ -76,6 +77,108 @@ def _is_chapter_heading(text: str) -> bool:
         return False
     rest = text[match.end():].lstrip()
     return not rest or rest[0] in CHAPTER_SEPARATORS or rest[0].isupper()
+
+
+# Font VNI (VNI-Times, VNI-Helve...) khong co bang ToUnicode: chu Viet ra thanh chu Latin-1 theo bang ma VNI-Windows,
+# vd "Chöông 3. Baøi toaùn" = "Chương 3. Bài toán". Mot so ky tu la chu rieng (ơ, ư, đ, ỉ, ĩ, ị, ỵ), con lai la dau
+# dat sau nguyen am goc => doi thanh dau rieng (combining) roi NFC hop nhat nhu cac font khac.
+_VNI_LETTERS = {"ô": "ơ", "Ô": "Ơ", "ö": "ư", "Ö": "Ư", "ñ": "đ", "Ñ": "Đ", "æ": "ỉ", "Æ": "Ỉ", "ó": "ĩ", "Ó": "Ĩ",
+                "ò": "ị", "Ò": "Ị", "î": "ỵ", "Î": "Ỵ"}
+_VNI_MARKS = {
+    "ù": "́", "ø": "̀", "û": "̉", "õ": "̃", "ï": "̣",  # sac huyen hoi nga nang
+    "â": "̂", "á": "̂́", "à": "̂̀", "å": "̂̉", "ã": "̂̃",
+    "ä": "̣̂",  # mu (â ê ô) va mu + dau thanh
+    "ê": "̆", "é": "̆́", "è": "̆̀", "ú": "̆̉", "ü": "̆̃",
+    "ë": "̣̆",  # trang (ă) va trang + dau thanh
+}
+_VNI_MARKS.update({k.upper(): v for k, v in list(_VNI_MARKS.items())})
+
+
+# Font TCVN3/ABC (.VnTime, .VnArial... ; ban chu hoa .VnTimeH) va LaTeX vntex ma cu: moi chu Viet co dau la MOT
+# byte Latin-1, vd "tÝnh chÊt kh«ng chÖch" = "tính chất không chệch". "­" (soft hyphen 0xAD) la "ư".
+_TCVN3 = dict(zip(
+    "¡¢£¤¥¦§¨©ª«¬\xad®µ¶·¸¹»¼½¾ÆÇÈÉÊËÌÎÏÐÑÒÓÔÕÖ×ØÜÝÞßáâãäåæçèéêëìíîïñòóôõö÷øùúûüýþ",
+    "ĂÂÊÔƠƯĐăâêôơưđàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ", strict=True))
+# Ky tu chi co trong van ban ma TCVN3 (khong co trong tieng Viet Unicode): dung de nhan dien ca tai lieu
+_TCVN3_SIGNATURE = set("¡¢£¤¥¦§¨ª«¬\xad®µ¶·¸¹»¼½¾ÆÇËÎÏÐÖØÜÞßäåæçëîïðö÷øûüþ")
+_TCVN3_MIN_RATIO = 0.02
+_TCVN3_SAMPLE_PAGES = 20
+_D_LOOKALIKES = {"ñ": "đ", "Ñ": "Đ", "ð": "đ", "Ð": "Đ"}
+# Font toan/ky hieu giu nguyen (LaTeX: CMMI, CMSY, CMEX, MSBM...; Symbol, Math)
+_MATH_FONT_RE = re.compile(r"cmmi|cmsy|cmex|msbm|msam|symbol|math|wingding", re.IGNORECASE)
+
+
+def _is_vni_font(font_name: str) -> bool:
+    return "vni" in (font_name or "").lower()
+
+
+def _is_tcvn3_font(font_name: str) -> bool:
+    return ".vn" in (font_name or "").lower()
+
+
+def _vni_chars(chars: list[dict]) -> list[dict]:
+    """Doi cac ky tu cua mot span font VNI sang Unicode, giu nguyen bbox (dau tach ra dung bbox cua ky tu goc)."""
+    out = []
+    for ch in chars:
+        c = ch["c"]
+        if c in _VNI_LETTERS:
+            out.append({**ch, "c": _VNI_LETTERS[c]})
+        elif c in _VNI_MARKS:
+            out.extend({**ch, "c": mark} for mark in _VNI_MARKS[c])
+        else:
+            out.append(ch)
+    return out
+
+
+def _tcvn3_chars(chars: list[dict], upper: bool, type3: bool = False) -> list[dict]:
+    out = []
+    for ch in chars:
+        c = _TCVN3.get(ch["c"], ch["c"])
+        out.append({**ch, "c": c.upper() if upper else c})
+    if type3:
+        # Font Type3 cua LaTeX vntex ma cu ghi chu "c" thanh dau cach ("thø " = "thức", " ña" = "của"); khoang cach
+        # that giua cac tu nam o khoang ho vi tri, khong phai ky tu => dau cach sat chu cai la "c"
+        for i, ch in enumerate(out):
+            if ch["c"] == " ":
+                before = out[i - 1]["c"] if i > 0 else ""
+                after = out[i + 1]["c"] if i + 1 < len(out) else ""
+                if (before.isalpha() or not before) and (after.isalpha() or not after) and (before or after):
+                    out[i] = {**ch, "c": "c"}
+    return out
+
+
+def _span_chars(span: dict, tcvn3_doc: bool) -> list[dict]:
+    """Ky tu cua span sau khi doi bang ma cu (VNI, TCVN3) sang Unicode."""
+    font = span.get("font") or ""
+    if _is_vni_font(font):
+        return _vni_chars(span["chars"])
+    if _is_tcvn3_font(font) or (tcvn3_doc and not _MATH_FONT_RE.search(font)):
+        # .VnTimeH, .VnArialH...: font chu hoa, ma chu thuong hien thi thanh chu hoa
+        base = font.split("+")[-1].split(",")[0]
+        return _tcvn3_chars(span["chars"], upper=_is_tcvn3_font(font) and base.endswith("H"),
+                            type3=tcvn3_doc and font.endswith("-T3"))
+    # Van ban Unicode xuat tu tai lieu tung go bang VNI/font cu: "đ" con sot thanh "ñ"/"ð" ("ñoạn", "ðường")
+    if any(ch["c"] in _D_LOOKALIKES for ch in span["chars"]):
+        return [{**ch, "c": _D_LOOKALIKES.get(ch["c"], ch["c"])} for ch in span["chars"]]
+    return span["chars"]
+
+
+def _is_tcvn3_document(doc: fitz.Document) -> bool:
+    """Tai lieu dung ma TCVN3 ma ten font khong lo ra (vd LaTeX vntex dung font CMR): dem ky tu dac trung TCVN3."""
+    count = signature = 0
+    step = max(1, doc.page_count // _TCVN3_SAMPLE_PAGES)
+    for index in range(0, doc.page_count, step):
+        for block in doc[index].get_text("rawdict")["blocks"]:
+            for line in block.get("lines", []):
+                for span in line["spans"]:
+                    font = span.get("font") or ""
+                    if _is_vni_font(font) or _is_tcvn3_font(font) or _MATH_FONT_RE.search(font):
+                        continue
+                    for ch in span["chars"]:
+                        if ch["c"].isalpha() or ch["c"] in _TCVN3_SIGNATURE:
+                            count += 1
+                            signature += ch["c"] in _TCVN3_SIGNATURE
+    return count > 0 and signature / count >= _TCVN3_MIN_RATIO
 
 
 def _clean(text: str) -> str:
@@ -149,7 +252,7 @@ def _is_phantom_space(space, previous, following, size: float) -> bool:
     return following is not None and following[0] < space[2] - tolerance
 
 
-def _page_lines(page: fitz.Page) -> list[_Line]:
+def _page_lines(page: fitz.Page, tcvn3_doc: bool = False) -> list[_Line]:
     """
     Dung tu o muc KY TU (rawdict) thay vi get_text("words"): pdfTeX voi font tieng Viet khong ghi ky tu dau cach
     sau glyph co dau chong (e, o, u...) ma chi de mot khoang trong bang do rong dau cach, khien "Hệ cơ sở dữ liệu"
@@ -173,7 +276,7 @@ def _page_lines(page: fitz.Page) -> list[_Line]:
                     words.append((text, (round(box[0], 1), round(box[1], 1), round(box[2], 1), round(box[3], 1))))
                 chars, box = [], None
 
-            line_chars = [(ch, span["size"]) for span in line["spans"] for ch in span["chars"]]
+            line_chars = [(ch, span["size"]) for span in line["spans"] for ch in _span_chars(span, tcvn3_doc)]
             has_real_space = _has_real_space(line_chars)
             for i, (ch, size) in enumerate(line_chars):
                 c, bbox = ch["c"], ch["bbox"]
@@ -219,13 +322,21 @@ def _page_lines(page: fitz.Page) -> list[_Line]:
     return [l for l in lines if not PAGE_NUMBER_RE.match(l.text)]
 
 
+def _edge_lines(lines: list[_Line]) -> list[_Line]:
+    """Header/footer chi nam o vai dong dau / cuoi trang. Khong xet ca trang: PDF ma moi tu la mot dong (LaTeX
+    font Type3) se bi coi tu thong dung nhu "của", "là" la dong lap lai va bi xoa."""
+    if len(lines) <= 2 * BOILERPLATE_EDGE_LINES:
+        return lines
+    return lines[:BOILERPLATE_EDGE_LINES] + lines[-BOILERPLATE_EDGE_LINES:]
+
+
 def _find_boilerplate(pages: list[list[_Line]]) -> set[str]:
     """Tai lieu XLVB muc 1.3 buoc 1 - loai bo phan du thua: header/footer lap lai tren nhieu trang."""
     if len(pages) < BOILERPLATE_MIN_PAGES:
         return set()
     counts = Counter()
     for lines in pages:
-        counts.update({_boilerplate_key(l.text) for l in lines if len(l.text) <= MAX_HEADING_LEN})
+        counts.update({_boilerplate_key(l.text) for l in _edge_lines(lines) if len(l.text) <= MAX_HEADING_LEN})
     threshold = max(BOILERPLATE_MIN_PAGES, len(pages) * BOILERPLATE_PAGE_RATIO)
     return {k for k, n in counts.items() if k and n >= threshold}
 
@@ -242,12 +353,13 @@ def extract(path: str) -> ExtractionResult:
         labels: dict[int, str] = {}
         sizes: list[tuple[float, float]] = []
         pages: list[list[_Line]] = []
+        tcvn3_doc = _is_tcvn3_document(doc)
         for index, page in enumerate(doc):
             label = page.get_label() if hasattr(page, "get_label") else ""
             if label:
                 labels[index + 1] = label
             sizes.append((round(page.rect.width, 1), round(page.rect.height, 1)))
-            pages.append(_page_lines(page))
+            pages.append(_page_lines(page, tcvn3_doc))
         page_count = doc.page_count
 
     boilerplate = _find_boilerplate(pages)
@@ -272,7 +384,8 @@ def extract(path: str) -> ExtractionResult:
             headings.append(Heading(len(words), chapter, section))
 
     for page_no, page_lines in enumerate(pages, start=1):
-        page_lines = [l for l in page_lines if _boilerplate_key(l.text) not in boilerplate]
+        edges = {id(l) for l in _edge_lines(page_lines)}
+        page_lines = [l for l in page_lines if id(l) not in edges or _boilerplate_key(l.text) not in boilerplate]
         if sum(len(l.text) for l in page_lines) >= config.MIN_CHARS_PER_PAGE:
             pages_with_text += 1
         if _is_toc_page(page_lines):

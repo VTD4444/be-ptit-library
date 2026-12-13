@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS public.loan_policies (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uk_loan_policies_scope ON public.loan_policies (user_type, doc_type);
 
 -- 13. circulation
 CREATE TABLE IF NOT EXISTS public.circulation (

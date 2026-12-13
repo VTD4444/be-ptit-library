@@ -54,6 +54,7 @@ class Module7And8ApiTest {
     @Autowired MockMvc mvc;
     @MockBean DocumentInteractionService interactionService;
     @MockBean UserService userService;
+    @MockBean vn.edu.ptit.library.user.service.StaffAccountService staffAccountService;
     @MockBean AnalyticsService analyticsService;
     @MockBean JwtTokenProvider tokenProvider;
 

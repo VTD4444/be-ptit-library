@@ -1,0 +1,34 @@
+{"id": "H01", "category": "AND", "query": "kruskal AND prim", "intent": "Nhắc tới cả Kruskal và Prim."}
+{"id": "H02", "category": "OR", "query": "dijkstra OR floyd", "intent": "Nhắc tới Dijkstra hoặc Floyd."}
+{"id": "H03", "category": "NOT", "query": "\"đồ thị\" AND dijkstra NOT floyd", "intent": "Đồ thị và Dijkstra nhưng không nhắc Floyd."}
+{"id": "H04", "category": "Cụm từ", "query": "\"cây nhị phân\"", "intent": "Chứa đúng cụm \"cây nhị phân\"."}
+{"id": "H05", "category": "Cụm từ", "query": "\"đảm bảo chất lượng\"", "intent": "Chứa đúng cụm 4 âm tiết."}
+{"id": "H06", "category": "AND ngầm định", "query": "java socket", "intent": "Hai từ không toán tử: người dùng muốn AND, nhưng câu không có toán tử nên hệ thống coi là truy vấn thường.", "oracle": "java AND socket"}
+{"id": "H07", "category": "Lồng ngoặc", "query": "(\"ngăn xếp\" OR \"hàng đợi\") AND \"đệ quy\"", "intent": "Ngăn xếp hoặc hàng đợi, kèm đệ quy."}
+{"id": "H08", "category": "Lồng ngoặc + NOT", "query": "java AND (tcp OR udp) NOT android", "intent": "Java và TCP/UDP, loại tài liệu Android."}
+{"id": "H09", "category": "Lồng ngoặc", "query": "\"lãi suất\" AND (\"lạm phát\" OR \"chiết khấu\")", "intent": "Lãi suất gắn với lạm phát hoặc chiết khấu."}
+{"id": "H10", "category": "AND 3 vế", "query": "transistor AND \"khuếch đại\" AND \"điều chế\"", "intent": "Có cả ba khái niệm."}
+{"id": "H11", "category": "NOT + ngoặc", "query": "\"khách hàng\" NOT (\"quảng cáo\" OR marketing)", "intent": "Nhắc khách hàng nhưng không thuộc mảng marketing/quảng cáo."}
+{"id": "H12", "category": "OR cụm từ tiếng Anh", "query": "\"binary search\" OR \"linked list\"", "intent": "Có một trong hai cụm tiếng Anh."}
+{"id": "H13", "category": "Chuẩn hóa từ tiếng Anh", "query": "algorithms AND dfs", "intent": "algorithms khớp cả algorithm; algorithm lại đồng nghĩa với thuật toán, giải thuật."}
+{"id": "H14", "category": "Đồng nghĩa", "query": "csdl AND java", "intent": "csdl ≡ cơ sở dữ liệu ≡ database."}
+{"id": "H15", "category": "Đồng nghĩa trong cụm từ", "query": "\"giải thuật\" AND \"quy hoạch động\"", "intent": "giải thuật ≡ thuật toán ≡ algorithm."}
+{"id": "H16", "category": "AND + OR trong ngoặc", "query": "fourier AND (laplace OR \"điều chế\")", "intent": "Fourier kèm Laplace hoặc điều chế."}
+{"id": "H17", "category": "AND + NOT cụm từ", "query": "\"tuyển dụng\" NOT \"nhân lực\"", "intent": "Nhắc tuyển dụng nhưng không thuộc tài liệu nhân lực."}
+{"id": "H18", "category": "Biên: chỉ có NOT", "query": "NOT \"đồ thị\"", "intent": "Mọi tài liệu không nhắc đồ thị."}
+{"id": "H19", "category": "Biên: toán tử chữ thường", "query": "kruskal and prim", "intent": "Người dùng gõ and chữ thường, ý định là AND.", "oracle": "kruskal AND prim"}
+{"id": "H20", "category": "Biên: tập kết quả lớn", "query": "\"tìm kiếm\" OR \"khách hàng\"", "intent": "Tập đáp án lớn, kiểm tra giới hạn số ứng viên."}
+{"id": "H21", "category": "Biên: từ ghép không ngoặc kép", "query": "cây khung AND kruskal", "intent": "Từ ghép tiếng Việt gõ không ngoặc kép; đáp án coi là AND của các âm tiết."}
+{"id": "H22", "category": "Biên: cụm từ chứa hư từ", "query": "\"đồ thị có trọng số\"", "intent": "Cụm từ chứa hư từ \"có\"; đáp án là khớp đúng nguyên cụm."}
+{"id": "H23", "category": "Biên: không có đáp án", "query": "docker AND kubernetes", "intent": "Không có tài liệu nào, phải trả về rỗng."}
+{"id": "H24", "category": "Biên: gõ không dấu", "query": "\"cay khung\" AND kruskal", "intent": "Người dùng gõ không dấu, ý định là cây khung.", "oracle": "\"cây khung\" AND kruskal"}
+{"id": "R01", "category": "Xếp hạng", "link": "B01", "query": "\"cây khung\" AND (kruskal OR prim)", "intent": "Như B01: cây khung nhỏ nhất."}
+{"id": "R02", "category": "Xếp hạng", "link": "A06", "query": "huffman AND (\"mã hóa\" OR nén)", "intent": "Như A06: mã Huffman."}
+{"id": "R03", "category": "Xếp hạng", "link": "A07", "query": "porter AND \"cạnh tranh\"", "intent": "Như A07: mô hình cạnh tranh của Michael Porter."}
+{"id": "R04", "category": "Xếp hạng", "link": "B08", "query": "\"hộp trắng\" OR \"hộp đen\"", "intent": "Như B08: kiểm thử hộp trắng, hộp đen."}
+{"id": "R05", "category": "Xếp hạng", "link": "B12", "query": "\"phân đoạn thị trường\" AND \"định vị\"", "intent": "Như B12: phân đoạn thị trường và định vị."}
+{"id": "R06", "category": "Xếp hạng", "link": "C01", "query": "\"đường đi ngắn nhất\" AND (dijkstra OR floyd)", "intent": "Như C01: đường đi ngắn nhất."}
+{"id": "R07", "category": "Xếp hạng", "link": "C08", "query": "\"đảm bảo chất lượng\" AND \"kiểm thử\"", "intent": "Như C08: đảm bảo chất lượng phần mềm."}
+{"id": "R08", "category": "Xếp hạng", "link": "B11", "query": "\"điểm hòa vốn\"", "intent": "Như B11: phân tích điểm hòa vốn."}
+{"id": "R09", "category": "Xếp hạng", "link": "C03", "query": "\"tạo động lực\" AND \"nhân viên\"", "intent": "Như C03: tạo động lực cho nhân viên."}
+{"id": "R10", "category": "Xếp hạng", "link": "A09", "query": "maxwell AND \"điện từ\"", "intent": "Như A09: phương trình Maxwell."}

@@ -22,6 +22,19 @@ public class PolicyAdminController {
         return ApiResponse.success(service.getPolicies());
     }
 
+    @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<PolicyResponse> createPolicy(@Valid @RequestBody PolicyUpdateRequest request) {
+        return ApiResponse.success(service.createPolicy(request));
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Void> deletePolicy(@PathVariable("id") @Positive Long id) {
+        service.deletePolicy(id);
+        return ApiResponse.success("Đã xoá chính sách mượn trả", null);
+    }
+
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<PolicyResponse> updatePolicy(@PathVariable("id") @Positive Long id,

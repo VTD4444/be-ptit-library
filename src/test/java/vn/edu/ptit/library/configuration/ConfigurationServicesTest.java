@@ -18,8 +18,9 @@ import static org.mockito.Mockito.*;
 class ConfigurationServicesTest {
     private final LoanPolicyRepository policies = mock(LoanPolicyRepository.class);
     private final PenaltyTypeRepository penalties = mock(PenaltyTypeRepository.class);
+    private final CirculationFineRepository fines = mock(CirculationFineRepository.class);
     private final CirculationConfigurationServiceImpl circulation =
-            new CirculationConfigurationServiceImpl(policies, penalties);
+            new CirculationConfigurationServiceImpl(policies, penalties, fines);
     private final SearchVectorConfigRepository configs = mock(SearchVectorConfigRepository.class);
     private final SearchConfigActivationLock lock = mock(SearchConfigActivationLock.class);
     private final SearchConfigurationServiceImpl search = new SearchConfigurationServiceImpl(configs, lock);
@@ -84,6 +85,55 @@ class ConfigurationServicesTest {
         when(penalties.save(entity)).thenReturn(entity);
         assertThat(circulation.updatePenaltyType(new PenaltyTypeUpdateRequest(1L, "LATE", "Late", "day", 500L)))
                 .isEqualTo(new PenaltyTypeResponse(1L, "LATE", "Late", "day", 500L));
+    }
+
+    @Test
+    void createsPolicyForNewScope() {
+        when(policies.findByUserTypeAndDocType("STUDENT", "textbook")).thenReturn(Optional.empty());
+        when(policies.save(any())).thenAnswer(call -> {
+            LoanPolicy entity = call.getArgument(0);
+            entity.setId(7L);
+            return entity;
+        });
+        var result = circulation.createPolicy(new PolicyUpdateRequest(UserType.STUDENT, " textbook ", 14, 5, 2, 3));
+        assertThat(result).isEqualTo(new PolicyResponse(7L, "STUDENT", "textbook", 14, 5, 2, 3));
+    }
+
+    @Test
+    void duplicatePolicyScopeIsConflictOnCreateAndUpdate() {
+        when(policies.findByUserTypeAndDocType("STUDENT", "textbook"))
+                .thenReturn(Optional.of(LoanPolicy.builder().id(1L).build()));
+        when(policies.findById(2L)).thenReturn(Optional.of(LoanPolicy.builder().id(2L).build()));
+        var request = new PolicyUpdateRequest(UserType.STUDENT, "textbook", 14, 5, 2, 3);
+        assertThatThrownBy(() -> circulation.createPolicy(request)).isInstanceOfSatisfying(AppException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+        assertThatThrownBy(() -> circulation.updatePolicy(2L, request)).isInstanceOfSatisfying(AppException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+        verify(policies, never()).save(any());
+    }
+
+    @Test
+    void deletesPolicyAndRejectsMissingOne() {
+        var policy = LoanPolicy.builder().id(3L).build();
+        when(policies.findById(3L)).thenReturn(Optional.of(policy));
+        circulation.deletePolicy(3L);
+        verify(policies).delete(policy);
+        assertThatThrownBy(() -> circulation.deletePolicy(9L)).isInstanceOfSatisfying(AppException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @Test
+    void penaltyUsedByFinesCannotBeDeleted() {
+        var used = PenaltyType.builder().id(2L).build();
+        var unused = PenaltyType.builder().id(5L).build();
+        when(penalties.findById(2L)).thenReturn(Optional.of(used));
+        when(penalties.findById(5L)).thenReturn(Optional.of(unused));
+        when(fines.existsByPenaltyTypeId(2L)).thenReturn(true);
+        assertThatThrownBy(() -> circulation.deletePenaltyType(2L)).isInstanceOfSatisfying(AppException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_RESOURCE));
+        verify(penalties, never()).delete(used);
+        circulation.deletePenaltyType(5L);
+        verify(penalties).delete(unused);
     }
 
     @Test

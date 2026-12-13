@@ -17,6 +17,8 @@ public interface CirculationFineRepository extends JpaRepository<CirculationFine
 
     List<CirculationFine> findByCirculationId(Long circulationId);
 
+    boolean existsByPenaltyTypeId(Long penaltyTypeId);
+
     Page<CirculationFine> findByStatus(String status, Pageable pageable);
 
     @Query("SELECT COALESCE(SUM(cf.fineAmount), 0) FROM CirculationFine cf WHERE cf.circulation.user.id = :userId AND UPPER(cf.status) = 'UNPAID'")

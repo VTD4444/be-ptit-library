@@ -45,6 +45,7 @@ public enum ErrorCode {
     ALREADY_BORROWING_DOCUMENT(1313, "Bạn đọc hiện đang mượn một bản của đầu sách này", HttpStatus.CONFLICT),
     COPY_NOT_BORROWABLE(1314, "Bản sách này thuộc phòng đọc tại chỗ, không được phép mượn về", HttpStatus.BAD_REQUEST),
     NO_BORROWABLE_COPIES(1315, "Tài liệu này chưa có bản sách mượn (chỉ có bản đọc tại chỗ hoặc chưa nhập kho)", HttpStatus.BAD_REQUEST),
+    LOAN_POLICY_NOT_CONFIGURED(1316, "Chưa cấu hình chính sách mượn trả cho loại bạn đọc và loại tài liệu này", HttpStatus.BAD_REQUEST),
 
     // --- Indexing, Search & AI Worker (1400 - 1499) ---
     PYTHON_WORKER_ERROR(1400, "Lỗi giao tiếp với dịch vụ xử lý AI/NLP Python", HttpStatus.BAD_GATEWAY),

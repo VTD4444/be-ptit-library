@@ -85,10 +85,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CirculationServiceImpl implements CirculationService {
 
-    private static final int DEFAULT_MAX_LOANS = 5;
-    private static final int DEFAULT_LOAN_DAYS = 14;
-    private static final int DEFAULT_MAX_RENEWALS = 2;
-    private static final int DEFAULT_HOLD_EXPIRY_DAYS = 3;
+    // Chi dung khi giao ban sach cho nguoi dang cho luc tra sach ma thieu chinh sach:
+    // khong duoc chan viec tra sach vi cau hinh thieu. Muon, gia han, dat truoc deu bat buoc co chinh sach.
+    private static final int FALLBACK_HOLD_EXPIRY_DAYS = 3;
 
     private final CirculationRepository circulationRepository;
     private final PhysicalCopyRepository physicalCopyRepository;
@@ -223,12 +222,9 @@ public class CirculationServiceImpl implements CirculationService {
                         "Cuốn sách " + barcode + " hiện không sẵn sàng để mượn (Trạng thái: " + copy.getStatus() + ")");
             }
 
-            LoanPolicy policy = loanPolicyRepository
-                    .findByUserTypeAndDocType(user.getUserType(), document.getDocType())
-                    .orElse(null);
-
-            int maxLoans = (policy != null && policy.getMaxLoans() != null) ? policy.getMaxLoans() : DEFAULT_MAX_LOANS;
-            int loanDays = (policy != null && policy.getLoanDays() != null) ? policy.getLoanDays() : DEFAULT_LOAN_DAYS;
+            LoanPolicy policy = requirePolicy(user, document);
+            int maxLoans = policy.getMaxLoans();
+            int loanDays = policy.getLoanDays();
 
             currentActiveLoans++;
             if (currentActiveLoans > maxLoans) {
@@ -320,8 +316,8 @@ public class CirculationServiceImpl implements CirculationService {
         // 1. Phat qua han (neu co)
         if (overdueDays > 0) {
             PenaltyType overduePenalty = getOrCreatePenaltyType(
-                    "OVERDUE", "Phạt trả sách quá hạn", "Ngày", 5000L);
-            long unitPrice = overduePenalty.getUnitPrice() != null ? overduePenalty.getUnitPrice() : 5000L;
+                    "OVERDUE", "Phạt trả sách quá hạn", "Ngày", 2000L);
+            long unitPrice = overduePenalty.getUnitPrice() != null ? overduePenalty.getUnitPrice() : 2000L;
             long amount = overdueDays * unitPrice;
 
             CirculationFine fine = CirculationFine.builder()
@@ -612,16 +608,9 @@ public class CirculationServiceImpl implements CirculationService {
             throw new AppException(ErrorCode.CANNOT_RENEW_ON_HOLD);
         }
 
-        LoanPolicy policy = loanPolicyRepository
-                .findByUserTypeAndDocType(circulation.getUser().getUserType(), document.getDocType())
-                .orElse(null);
-
-        int maxRenewals = (policy != null && policy.getMaxRenewals() != null)
-                ? policy.getMaxRenewals()
-                : DEFAULT_MAX_RENEWALS;
-        int loanDays = (policy != null && policy.getLoanDays() != null)
-                ? policy.getLoanDays()
-                : DEFAULT_LOAN_DAYS;
+        LoanPolicy policy = requirePolicy(circulation.getUser(), document);
+        int maxRenewals = policy.getMaxRenewals();
+        int loanDays = policy.getLoanDays();
 
         int currentRenewals = circulation.getRenewalsCount() != null ? circulation.getRenewalsCount() : 0;
         OffsetDateTime oldDueDate = circulation.getDueDate() != null ? circulation.getDueDate() : now;
@@ -864,7 +853,7 @@ public class CirculationServiceImpl implements CirculationService {
             reservedCopy.setStatus(PhysicalCopyStatus.RESERVED.name());
             physicalCopyRepository.saveAndFlush(reservedCopy);
 
-            int holdExpiryDays = resolveHoldExpiryDays(user, document);
+            int holdExpiryDays = requirePolicy(user, document).getHoldExpiryDays();
             OffsetDateTime pickupDeadline = now.plusDays(holdExpiryDays);
 
             HoldQueue hold = HoldQueue.builder()
@@ -1147,16 +1136,32 @@ public class CirculationServiceImpl implements CirculationService {
         }
     }
 
-    private int resolveHoldExpiryDays(User reader, Document document) {
-        if (reader == null || document == null) {
-            return DEFAULT_HOLD_EXPIRY_DAYS;
+    /** Chinh sach muon tra theo (loai ban doc, loai tai lieu) trong bang loan_policies; thieu thi bao loi ro rang. */
+    private LoanPolicy requirePolicy(User reader, Document document) {
+        String userType = reader != null ? reader.getUserType() : null;
+        String docType = document != null ? document.getDocType() : null;
+        LoanPolicy policy = loanPolicyRepository.findByUserTypeAndDocType(userType, docType).orElse(null);
+        if (policy == null || policy.getLoanDays() == null || policy.getMaxLoans() == null
+                || policy.getMaxRenewals() == null || policy.getHoldExpiryDays() == null) {
+            throw new AppException(ErrorCode.LOAN_POLICY_NOT_CONFIGURED,
+                    "Chưa cấu hình chính sách mượn trả cho bạn đọc loại " + userType + " và tài liệu loại " + docType
+                            + ". Quản trị viên cần thêm chính sách tại trang Chính sách & Hình phạt.");
         }
-        LoanPolicy policy = loanPolicyRepository
-                .findByUserTypeAndDocType(reader.getUserType(), document.getDocType())
-                .orElse(null);
-        return (policy != null && policy.getHoldExpiryDays() != null && policy.getHoldExpiryDays() > 0)
-                ? policy.getHoldExpiryDays()
-                : DEFAULT_HOLD_EXPIRY_DAYS;
+        return policy;
+    }
+
+    /** Han nhan sach khi giao cho nguoi dang cho (luc tra/huy): khong chan nghiep vu neu thieu chinh sach. */
+    private int resolveHoldExpiryDays(User reader, Document document) {
+        String userType = reader != null ? reader.getUserType() : null;
+        String docType = document != null ? document.getDocType() : null;
+        return loanPolicyRepository.findByUserTypeAndDocType(userType, docType)
+                .map(LoanPolicy::getHoldExpiryDays)
+                .filter(days -> days != null && days > 0)
+                .orElseGet(() -> {
+                    log.warn("Thieu chinh sach muon tra cho ({}, {}), dung han giu {} ngay", userType, docType,
+                            FALLBACK_HOLD_EXPIRY_DAYS);
+                    return FALLBACK_HOLD_EXPIRY_DAYS;
+                });
     }
 
     private static boolean isActiveHold(String status) {
@@ -1373,7 +1378,19 @@ public class CirculationServiceImpl implements CirculationService {
             if (baseDueDate == null || baseDueDate.isBefore(now)) {
                 baseDueDate = now.plusDays(3);
             }
-            return baseDueDate.plusDays((long) cycle * DEFAULT_LOAN_DAYS);
+            Circulation loan = activeLoans.get(index);
+            long loanDays = loanPolicyRepository
+                    .findByUserTypeAndDocType(
+                            loan.getUser() != null ? loan.getUser().getUserType() : null,
+                            loan.getPhysicalCopy() != null && loan.getPhysicalCopy().getDocument() != null
+                                    ? loan.getPhysicalCopy().getDocument().getDocType() : null)
+                    .map(LoanPolicy::getLoanDays)
+                    .filter(days -> days != null && days > 0)
+                    .map(Integer::longValue)
+                    .orElseGet(() -> loan.getBorrowDate() != null && loan.getDueDate() != null
+                            ? Math.max(1, java.time.Duration.between(loan.getBorrowDate(), loan.getDueDate()).toDays())
+                            : 1);
+            return baseDueDate.plusDays(cycle * loanDays);
         }
         return now.plusDays(7L * queuePosition);
     }
