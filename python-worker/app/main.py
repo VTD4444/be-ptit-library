@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from app import config, embedder, indexer, searcher, vector_store
+from app import config, copy_store, embedder, indexer, searcher, vector_store
 from app.db import pool
 from app.recommendation.ease_service import ease_holder
 from app.recommendation.router import router as recommendation_router
@@ -51,6 +51,8 @@ async def lifespan(_: FastAPI):
         Thread(target=embedder.preload, name="embedding-loader", daemon=True).start()
         # Kho vector trong RAM: lan dau tai ca kho tu DB (~1 phut), sau do chi tai phan chenh lech so voi file dem
         Thread(target=vector_store.load, name="vector-store-loader", daemon=True).start()
+        # Bo cuc chunk cua moi ban so (nhe) giu san trong RAM de buoc gop chunk khong phai doc ca file vi tri
+        Thread(target=copy_store.warm_layouts, name="copy-layout-loader", daemon=True).start()
     yield
     index_executor.shutdown(wait=False, cancel_futures=True)
     pool.close()

@@ -245,20 +245,21 @@ def _fallback_passages(index: TfidfIndex, rows: list[Hit]) -> list[Passage]:
     return passages
 
 
-def _merge_overlapping(intervals: list[tuple[int, int, float, str]]) -> list[list]:
+def _merge_overlapping(chunks: list[tuple[copy_store.ChunkLayout, float, str]]) -> list[list]:
     """
     Gộp các chunk gối nhau: khoảng [start, end) chồng lên nhau => cùng một đoạn văn bản.
-    Vào: (start, end, score, chunk_id). Ra: [start, end, max score, [chunk_id...]].
+    Vào: (bố cục, score, chunk_id). Ra: [bố cục chunk đầu, bố cục chunk có end lớn nhất, max score, [chunk_id...]].
     """
     groups: list[list] = []
-    for start, end, score, chunk_id in sorted(intervals):
-        if groups and start < groups[-1][1]:
+    for chunk, score, chunk_id in sorted(chunks, key=lambda c: (c[0].start, c[0].end, c[1], c[2])):
+        if groups and chunk.start < groups[-1][1].end:
             group = groups[-1]
-            group[1] = max(group[1], end)
+            if chunk.end > group[1].end:
+                group[1] = chunk
             group[2] = max(group[2], score)
             group[3].append(chunk_id)
         else:
-            groups.append([start, end, score, [chunk_id]])
+            groups.append([chunk, chunk, score, [chunk_id]])
     return groups
 
 
@@ -268,28 +269,33 @@ def _unify(index: TfidfIndex, hits: list[Hit]) -> list[Passage]:
     for row, score in hits:
         hits_by_copy.setdefault(int(index.chunk_copy[row]), []).append((row, score))
 
-    passages: list[Passage] = []
+    # Lượt 1: theo bố cục chunk trong RAM, tách chunk gộp được và chunk phải lấy từ DB (bản số chưa có dữ liệu vị trí)
+    per_copy = []
+    all_missing: list[Hit] = []
     for copy_idx, rows in hits_by_copy.items():
         copy = index.copies[copy_idx]
-        data = copy_store.load(copy["copyId"])
-        positions = {cid: i for i, cid in enumerate(data.chunk_ids)} if data else {}
-
-        # Tách chunk có dữ liệu vị trí (gộp được) và chunk không có (lấy từ DB)
-        intervals = []
-        missing = []
+        layout = copy_store.layout(copy["copyId"]) or {}
+        chunks, missing = [], []
         for row, score in rows:
-            i = positions.get(index.chunk_ids[row])
-            if i is None:
+            chunk_id = index.chunk_ids[row]
+            chunk = layout.get(chunk_id)
+            if chunk is None:
                 missing.append((row, score))
             else:
-                intervals.append((data.chunk_starts[i], data.chunk_ends[i], score, index.chunk_ids[row]))
-        if missing:
-            passages.extend(_fallback_passages(index, missing))
+                chunks.append((chunk, score, chunk_id))
+        per_copy.append((copy, chunks, missing))
+        all_missing.extend(missing)
 
-        for start, end, score, chunk_ids in _merge_overlapping(intervals):
-            chapter, section = data.heading_at(start)
-            passages.append(Passage(copy["documentId"], copy["copyId"], chunk_ids, score, start, end,
-                                    data.pages[start], data.pages[end - 1], chapter, section, ""))
+    # Một truy vấn DB cho mọi chunk thiếu dữ liệu vị trí (trước đây mỗi bản số một truy vấn)
+    fallback = {passage.chunk_ids[0]: passage for passage in _fallback_passages(index, all_missing)} if all_missing else {}
+
+    # Lượt 2: ghép đúng thứ tự cũ (theo bản số: đoạn từ DB trước, đoạn gộp sau) để thứ hạng khi bằng điểm không đổi
+    passages: list[Passage] = []
+    for copy, chunks, missing in per_copy:
+        passages.extend(fallback[index.chunk_ids[row]] for row, _ in missing if index.chunk_ids[row] in fallback)
+        for first, last, score, chunk_ids in _merge_overlapping(chunks):
+            passages.append(Passage(copy["documentId"], copy["copyId"], chunk_ids, score, first.start, last.end,
+                                    first.page_start, last.page_end, first.chapter, first.section, ""))
     return passages
 
 

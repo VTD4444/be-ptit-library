@@ -30,6 +30,7 @@ def no_pruning(monkeypatch):
 def tmp_copies(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "COPIES_DIR", tmp_path / "copies")
     copy_store._cache.clear()
+    copy_store._layouts.clear()
     return tmp_path
 
 
@@ -373,3 +374,21 @@ def test_chunks_do_not_cross_sections_and_overlap():
     assert [(c.start, c.end, c.section) for c in chunks] == [
         (0, 20, "1.1 A"), (15, 30, "1.1 A"), (30, 50, "1.2 B"), (45, 60, "1.2 B")]
     assert chunks[2].page_number == 2
+
+
+
+def test_unify_uses_layout_in_ram_without_reading_copy_file(tmp_copies, monkeypatch):
+    """Bản số đã có bố cục chunk trong RAM thì bước gộp chunk không đọc lại cả file vị trí."""
+    terms = [f"w{i}" for i in range(30)]
+    copy_store.save(_copy("c0", terms, pages=[1] * 15 + [2] * 15, chunks=[("a", 0, 10), ("b", 8, 18)]))
+    copy_store.warm_layouts()
+    monkeypatch.setattr(copy_store, "load", lambda copy_id: pytest.fail("không được đọc cả file vị trí"))
+    copies = [{"copyId": "c0", "documentId": "d0"}]
+    index = TfidfIndex({}, np.zeros(0), sparse.csr_matrix((0, 0)), ["a", "b"], [0, 0], copies, {}, "now")
+
+    [passage] = _unify(index, [(0, 0.4), (1, 0.7)])
+
+    assert (passage.word_start, passage.word_end, passage.score) == (0, 18, 0.7)
+    assert (passage.page_start, passage.page_end) == (1, 2)
+    assert passage.chunk_ids == ["a", "b"]
+    assert (passage.chapter, passage.section) == ("Chương 1", "1.1 Mở đầu")
