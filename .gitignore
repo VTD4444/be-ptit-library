@@ -42,3 +42,6 @@ uploads/
 
 ### Ghi chu ca nhan (khong commit) ###
 NOTES.local.md
+
+# Tài liệu PDF để ở gốc repo (bài giảng tham khảo), không commit
+/*.pdf
