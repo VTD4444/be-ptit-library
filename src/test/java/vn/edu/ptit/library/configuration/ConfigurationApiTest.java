@@ -33,6 +33,7 @@ class ConfigurationApiTest {
     @MockBean CirculationConfigurationService circulation;
     @MockBean SearchConfigurationService search;
     @MockBean JwtTokenProvider tokens;
+    @MockBean vn.edu.ptit.library.user.repository.UserRepository userRepository;
     @MockBean vn.edu.ptit.library.catalog.service.CatalogService catalog;
     @MockBean vn.edu.ptit.library.user.service.AuthService auth;
     @MockBean vn.edu.ptit.library.circulation.service.CirculationService loans;

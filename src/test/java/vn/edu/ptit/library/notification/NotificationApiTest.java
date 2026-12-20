@@ -48,6 +48,7 @@ class NotificationApiTest {
 
     @MockBean
     private JwtTokenProvider tokenProvider;
+    @MockBean vn.edu.ptit.library.user.repository.UserRepository userRepository;
 
     @ParameterizedTest
     @CsvSource({

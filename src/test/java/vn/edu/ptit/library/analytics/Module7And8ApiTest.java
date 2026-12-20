@@ -57,6 +57,7 @@ class Module7And8ApiTest {
     @MockBean vn.edu.ptit.library.user.service.StaffAccountService staffAccountService;
     @MockBean AnalyticsService analyticsService;
     @MockBean JwtTokenProvider tokenProvider;
+    @MockBean vn.edu.ptit.library.user.repository.UserRepository userRepository;
 
     @ParameterizedTest
     @CsvSource({

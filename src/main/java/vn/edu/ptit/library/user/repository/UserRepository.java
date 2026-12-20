@@ -21,6 +21,15 @@ import java.util.UUID;
 @Repository
 public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificationExecutor<User> {
 
+    /** Trạng thái và vai trò hiện tại của tài khoản (bộ lọc JWT đọc ở mỗi request). */
+    interface AccountState {
+        String getStatus();
+
+        String getRole();
+    }
+
+    Optional<AccountState> findAccountStateById(UUID id);
+
     @Override
     @EntityGraph(attributePaths = "department")
     @NonNull
