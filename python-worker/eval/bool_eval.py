@@ -1,27 +1,27 @@
 """
-Danh gia truy van Boolean (AND, OR, NOT, "cum tu", ngoac) cua /api/search.
+Đánh giá truy vấn Boolean (AND, OR, NOT, "cụm từ", ngoặc) của /api/search.
 
-Hai phan:
-  1. Dung dan (set-based, nhu danh gia mo hinh Boolean trong IR): tap tai lieu he thong tra ve so voi tap dap an
-     tinh doc lap tu van ban goc (data/eval_text, tai tu search_document_chunks). Chi so: Precision, Recall, F1
-     cua tap, ty le khop tuyet doi.
-  2. Xep hang trong tap loc (chu de R*, gan voi chu de bo v2): nDCG@10, P@10 tren qrels v2 (+ nhan bo sung
-     BOOL_EXTRA cho tai lieu chua cham), so voi truy van tu do TF-IDF cua chu de goc chay tren cung pham vi.
+Hai phần:
+  1. Đúng đắn (set-based, như đánh giá mô hình Boolean trong IR): tập tài liệu hệ thống trả về so với tập đáp án
+     tính độc lập từ văn bản gốc (data/eval_text, tải từ search_document_chunks). Chỉ số: Precision, Recall, F1
+     của tập, tỷ lệ khớp tuyệt đối.
+  2. Xếp hạng trong tập lọc (chủ đề R*, gắn với chủ đề bộ v3): nDCG@10, P@10 trên qrels v3 (+ nhãn bổ sung
+     BOOL_EXTRA cho tài liệu chưa chấm), so với truy vấn tự do TF-IDF của chủ đề gốc chạy trên cùng phạm vi.
 
-Pham vi: chi cac tai lieu co du lieu vi tri (positional index) o data/copies, liet ke trong v2/positional_docs.json
-(74 tai lieu). Moi truy van gui kem documentIds = pham vi nay; dap an va NOT cung tinh tren pham vi nay.
-Lap lai danh sach: python -m eval.bool_eval scope
+Phạm vi: chỉ các tài liệu có dữ liệu vị trí (positional index) ở data/copies, liệt kê trong v3/positional_docs.json.
+Mỗi truy vấn gửi kèm documentIds = phạm vi này; đáp án và NOT cũng tính trên phạm vi này.
+Lập lại danh sách: python -m eval.bool_eval scope
 
-Ngu nghia dap an (oracle), viet doc lap voi app/boolean_query.py:
-  - van ban va truy van duoc chuan hoa: NFC, chu thuong, chi giu am tiet chu cai (giong luc tai van ban);
-  - tu khong ngoac kep = mot vế AND rieng; "cum tu" = cac am tiet lien tiep dung thu tu;
-  - dong nghia theo app/synonyms.txt (thiet ke cua he thong); tu tieng Anh khop ca dang so it/so nhieu;
-  - toan tu AND/OR/NOT viet hoa; NOT mot minh = phan bu tren toan kho.
+Ngữ nghĩa đáp án (oracle), viết độc lập với app/boolean_query.py:
+  - văn bản và truy vấn được chuẩn hoá: NFC, chữ thường, chỉ giữ âm tiết chữ cái (giống lúc tải văn bản);
+  - từ không ngoặc kép = một vế AND riêng; "cụm từ" = các âm tiết liên tiếp đúng thứ tự;
+  - đồng nghĩa theo app/synonyms.txt (thiết kế của hệ thống); từ tiếng Anh khớp cả dạng số ít/số nhiều;
+  - toán tử AND/OR/NOT viết hoa; NOT một mình = phần bù trên toàn kho.
 
-Lenh (chay tu python-worker):
-  python -m eval.bool_eval scope    # ghi v2/positional_docs.json tu data/copies hien co
-  python -m eval.bool_eval run      # goi worker, luu out/bool_runs.json
-  python -m eval.bool_eval score    # tinh chi so, ghi out/bool_report.md, out/bool_per_topic.tsv
+Lệnh (chạy từ python-worker):
+  python -m eval.bool_eval scope    # ghi v3/positional_docs.json từ data/copies hiện có
+  python -m eval.bool_eval run      # gọi worker, lưu out/bool_runs.json
+  python -m eval.bool_eval score    # tính chỉ số, ghi out/bool_report.md, out/bool_per_topic.tsv
 """
 import json
 import re
@@ -35,7 +35,7 @@ import ir_measures
 from ir_measures import P, Judged, nDCG
 
 from eval.ir_eval import OUT, ROOT, WORKER, load_qrels, titles
-from eval.ir_eval import topics as v2_topics
+from eval.ir_eval import topics as base_topics
 
 TOPICS = ROOT / "bool_topics.jsonl"
 TEXT_DIR = ROOT.parent.parent / "data" / "eval_text"
@@ -44,8 +44,8 @@ RUNS = OUT / "bool_runs.json"
 SCOPE = ROOT / "positional_docs.json"
 DATA = ROOT.parent.parent / "data"
 LIMIT = 200
-SYL = re.compile(r"[^\W\d_]+")
-LEX = re.compile(r'"([^"]*)"|(\()|(\))|([^\s()"]+)')
+SYLLABLE_RE = re.compile(r"[^\W\d_]+")
+LEXER_RE = re.compile(r'"([^"]*)"|(\()|(\))|([^\s()"]+)')
 
 
 def topics() -> list[dict]:
@@ -53,35 +53,38 @@ def topics() -> list[dict]:
 
 
 def judgments():
-    """Nhan bo sung cua bo dang danh gia (ROOT/bool_judgments.py: CAUSES, BOOL_EXTRA)."""
+    """Nhãn bổ sung của bộ đang đánh giá (ROOT/bool_judgments.py: CAUSES, BOOL_EXTRA)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("bool_judgments", ROOT / "bool_judgments.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def norm(text: str) -> str:
-    return " ".join(SYL.findall(unicodedata.normalize("NFC", text).lower()))
+    """NFC, chữ thường, chỉ giữ âm tiết chữ cái, nối bằng một dấu cách."""
+    return " ".join(SYLLABLE_RE.findall(unicodedata.normalize("NFC", text).lower()))
 
 
-# ---------------------------------------------------------------- oracle
+# ---------------------------------------------------------------- Đáp án (oracle)
 
 def synonym_groups() -> list[list[str]]:
+    """Mỗi dòng của synonyms.txt -> [đại diện, biến thể...] đã chuẩn hoá."""
     groups = []
     for line in SYNONYMS.read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
         if ":" in line:
-            rep, variants = line.split(":", 1)
-            groups.append([norm(rep)] + [norm(v) for v in variants.split(",") if norm(v)])
+            representative, variants = line.split(":", 1)
+            groups.append([norm(representative)] + [norm(v) for v in variants.split(",") if norm(v)])
     return groups
 
 
 def english_forms(word: str) -> set[str]:
+    """Dạng số ít/số nhiều của từ tiếng Anh (từ tiếng Việt giữ nguyên)."""
     if not word.isascii():
         return {word}
     forms = {word, word + "s", word + "es"}
-    if len(word) >= 5 and word.endswith("es"):  # tu ngan nhu "dfs", "bfs" la viet tat, khong phai so nhieu
+    if len(word) >= 5 and word.endswith("es"):  # từ ngắn như "dfs", "bfs" là viết tắt, không phải số nhiều
         forms.add(word[:-2])
     if len(word) >= 5 and word.endswith("s") and not word.endswith("ss"):
         forms.add(word[:-1])
@@ -89,7 +92,10 @@ def english_forms(word: str) -> set[str]:
 
 
 class Oracle:
+    """Tính tập tài liệu đúng của truy vấn Boolean bằng tìm chuỗi trực tiếp trên văn bản gốc."""
+
     def __init__(self):
+        # Văn bản mỗi tài liệu được bao bởi dấu cách để tìm " cụm từ " không khớp giữa chừng một âm tiết
         self.docs = {d: " " + (TEXT_DIR / f"{d}.txt").read_text(encoding="utf-8").replace("\n", " \n ") + " "
                      for d in scope()}
         self.universe = set(self.docs)
@@ -97,78 +103,96 @@ class Oracle:
         self.cache: dict[str, set[str]] = {}
 
     def variants(self, phrase: str) -> set[str]:
-        out = english_forms(phrase) if " " not in phrase else {phrase}  # dang goc truoc, roi moi dong nghia
-        for group in self.groups:  # thay mot thanh vien nhom dong nghia bang cac thanh vien khac
+        """Các cách viết tương đương của cụm: đồng nghĩa + dạng số ít/số nhiều tiếng Anh."""
+        out = english_forms(phrase) if " " not in phrase else {phrase}  # dạng gốc trước, rồi mới đồng nghĩa
+        for group in self.groups:  # thay một thành viên nhóm đồng nghĩa bằng các thành viên khác
             for member in group:
                 for base in list(out):
                     if f" {member} " in f" {base} ":
                         out |= {f" {base} ".replace(f" {member} ", f" {other} ").strip() for other in group}
-        words_out = set()
-        for v in out:
-            words = v.split()
+        result = set()
+        for variant in out:
+            words = variant.split()
             if len(words) == 1:
-                words_out |= english_forms(words[0])
+                result |= english_forms(words[0])
             else:
-                words_out.add(v)
-        return words_out
+                result.add(variant)
+        return result
 
     def match(self, phrase: str) -> set[str]:
+        """Tài liệu chứa cụm (hoặc một biến thể của nó)."""
         if phrase not in self.cache:
             needles = [f" {v} " for v in self.variants(phrase)]
-            self.cache[phrase] = {d for d, t in self.docs.items() if any(n in t for n in needles)}
+            self.cache[phrase] = {d for d, text in self.docs.items() if any(n in text for n in needles)}
         return self.cache[phrase]
 
     def evaluate(self, query: str) -> set[str]:
-        tokens = []
-        for phrase, lpar, rpar, word in LEX.findall(query):
-            if lpar or rpar:
-                tokens.append(lpar or rpar)
-            elif word in ("AND", "OR", "NOT"):
-                tokens.append(word)
-            elif word:
-                tokens.append(("t", norm(word)))
-            else:
-                tokens.append(("t", norm(phrase)))
-        pos = 0
-
-        def expr():
-            nonlocal pos
-            s = and_expr()
-            while pos < len(tokens) and tokens[pos] == "OR":
-                pos += 1
-                s = s | and_expr()
-            return s
-
-        def and_expr():
-            nonlocal pos
-            s = not_expr()
-            while pos < len(tokens) and tokens[pos] not in ("OR", ")"):
-                if tokens[pos] == "AND":
-                    pos += 1
-                s = s & not_expr()
-            return s
-
-        def not_expr():
-            nonlocal pos
-            if pos < len(tokens) and tokens[pos] == "NOT":
-                pos += 1
-                return self.universe - not_expr()
-            return atom()
-
-        def atom():
-            nonlocal pos
-            tok = tokens[pos]
-            pos += 1
-            if tok == "(":
-                s = expr()
-                pos += 1  # ")"
-                return s
-            return self.match(tok[1]) if tok[1] else set(self.universe)
-
-        return expr() if tokens else set()
+        tokens = _lex(query)
+        return _OracleParser(self, tokens).parse() if tokens else set()
 
 
-# ---------------------------------------------------------------- scope / run
+def _lex(query: str) -> list:
+    """Toán tử/ngoặc giữ dạng chuỗi; từ và cụm từ thành ("t", văn bản đã chuẩn hoá)."""
+    tokens = []
+    for phrase, left_paren, right_paren, word in LEXER_RE.findall(query):
+        if left_paren or right_paren:
+            tokens.append(left_paren or right_paren)
+        elif word in ("AND", "OR", "NOT"):
+            tokens.append(word)
+        elif word:
+            tokens.append(("t", norm(word)))
+        else:
+            tokens.append(("t", norm(phrase)))
+    return tokens
+
+
+class _OracleParser:
+    """Phân tích đệ quy xuống: expr := and (OR and)*; and := not ((AND)? not)*; not := NOT not | atom."""
+
+    def __init__(self, oracle: Oracle, tokens: list):
+        self.oracle = oracle
+        self.tokens = tokens
+        self.pos = 0
+
+    def current(self):
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def parse(self) -> set[str]:
+        return self.expr()
+
+    def expr(self) -> set[str]:
+        result = self.and_expr()
+        while self.current() == "OR":
+            self.pos += 1
+            result = result | self.and_expr()
+        return result
+
+    def and_expr(self) -> set[str]:
+        result = self.not_expr()
+        while self.pos < len(self.tokens) and self.tokens[self.pos] not in ("OR", ")"):
+            if self.tokens[self.pos] == "AND":
+                self.pos += 1
+            result = result & self.not_expr()
+        return result
+
+    def not_expr(self) -> set[str]:
+        if self.current() == "NOT":
+            self.pos += 1
+            return self.oracle.universe - self.not_expr()
+        return self.atom()
+
+    def atom(self) -> set[str]:
+        token = self.tokens[self.pos]
+        self.pos += 1
+        if token == "(":
+            result = self.expr()
+            self.pos += 1  # ")"
+            return result
+        text = token[1]
+        return self.oracle.match(text) if text else set(self.oracle.universe)
+
+
+# ---------------------------------------------------------------- Phạm vi / chạy
 
 def scope() -> list[str]:
     return json.loads(SCOPE.read_text(encoding="utf-8"))
@@ -177,13 +201,15 @@ def scope() -> list[str]:
 def cmd_scope() -> None:
     copies = json.loads((DATA / "tfidf" / "documents.json").read_text(encoding="utf-8"))["copies"]
     have = {p.name.split(".")[0] for p in (DATA / "copies").iterdir()}
+    # Tài liệu được chọn khi mọi bản số của nó đều có dữ liệu vị trí
     docs = {}
     for c in copies:
         docs.setdefault(c["documentId"], []).append(c["copyId"] in have)
     chosen = sorted(d for d, ok in docs.items() if all(ok) and d in titles())
     SCOPE.write_text(json.dumps(chosen, indent=0), encoding="utf-8")
     print(len(chosen), "tài liệu có dữ liệu vị trí")
-    # Van ban goc cho dap an: tai lai tu search_document_chunks (ban so hien hanh), moi chunk mot dong
+
+    # Văn bản gốc cho đáp án: tải lại từ search_document_chunks (bản số hiện hành), mỗi chunk một dòng
     from app.db import pool
     TEXT_DIR.mkdir(parents=True, exist_ok=True)
     pool.open()
@@ -200,13 +226,14 @@ def call(query: str, mode: str = "tfidf") -> tuple[dict, float]:
     body = json.dumps({"query": query, "limit": LIMIT, "bestPerDocument": True, "searchMode": mode,
                        "maxLocations": 1, "documentIds": scope()}).encode()
     req = urllib.request.Request(WORKER + "/api/search", data=body, headers={"Content-Type": "application/json"})
-    t0 = time.perf_counter()
+    started = time.perf_counter()
     with urllib.request.urlopen(req, timeout=600) as resp:
         data = json.loads(resp.read())
-    return data, (time.perf_counter() - t0) * 1000
+    return data, (time.perf_counter() - started) * 1000
 
 
 def keep(data: dict, ms: float) -> dict:
+    """Phần cần lưu của một phản hồi tìm kiếm."""
     return {"booleanQuery": data["booleanQuery"], "usedMode": data["searchMode"], "ms": ms,
             "results": [{"documentId": p["documentId"], "score": p["score"], "snippet": p["snippet"]}
                         for p in data["passages"]]}
@@ -221,21 +248,22 @@ def cmd_run() -> None:
             time.sleep(2)
     else:
         sys.exit("Worker không phản hồi")
-    free = {t["id"]: t["query"] for t in v2_topics()}
+    free = {t["id"]: t["query"] for t in base_topics()}
     runs = {}
     for t in topics():
         data, ms = call(t["query"])
         runs[t["id"]] = keep(data, ms)
         print(t["id"], data["booleanQuery"], len(data["passages"]), f"{ms:.0f} ms", flush=True)
-        if "link" in t:  # truy van tu do cua chu de goc, cung pham vi, de so sanh xep hang
+        if "link" in t:  # truy vấn tự do của chủ đề gốc, cùng phạm vi, để so sánh xếp hạng
             data, ms = call(free[t["link"]])
             runs[f"{t['id']}|free"] = keep(data, ms)
     RUNS.write_text(json.dumps(runs, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-# ---------------------------------------------------------------- score
+# ---------------------------------------------------------------- Chỉ số
 
 def prf(system: set[str], truth: set[str]) -> tuple[float | None, float | None, float]:
+    """(Precision, Recall, F1) của tập; None khi mẫu số bằng 0."""
     if not system and not truth:
         return 1.0, 1.0, 1.0
     tp = len(system & truth)
@@ -249,12 +277,13 @@ def fmt(v: float | None) -> str:
 
 
 def mean(values: list) -> float:
+    """Trung bình, bỏ qua giá trị None."""
     values = [v for v in values if v is not None]
     return sum(values) / len(values)
 
 
 class Diagnosis:
-    """Phan loai nguyen nhan tung tai lieu sai, dung chinh ma nguon worker (chi de giai thich, khong dung lam dap an)."""
+    """Phân loại nguyên nhân từng tài liệu sai, dùng chính mã nguồn worker (chỉ để giải thích, không dùng làm đáp án)."""
 
     def __init__(self, universe: set[str]):
         from app.boolean_query import parse
@@ -267,54 +296,59 @@ class Diagnosis:
         self.parse, self.analyze = parse, analyze
 
     def postings(self, term: str) -> set[int]:
+        # Cùng giao diện với TfidfIndex để dùng được searcher._evaluate
         return set(self.inverted.get(term, ()))
 
-    def classify(self, t: dict, run: dict, fn: set[str], fp: set[str]) -> dict[str, list[str]]:
+    def classify(self, t: dict, run: dict, missed: set[str], extra: set[str]) -> dict[str, list[str]]:
+        """missed: đáp án mà hệ thống bỏ sót; extra: hệ thống trả thừa. Trả về nguyên nhân -> tài liệu."""
         from app import searcher
 
         causes: dict[str, list[str]] = {}
-        add = lambda cause, doc: causes.setdefault(cause, []).append(doc)
+
+        def add(cause: str, doc: str) -> None:
+            causes.setdefault(cause, []).append(doc)
+
         if t.get("category") == "Biên: gõ không dấu":
-            for d in fn:
+            for d in missed:
                 add("Gõ không dấu: không khớp chữ có dấu", d)
             return causes
         if not run["booleanQuery"]:
-            for d in fn | fp:
+            for d in missed | extra:
                 add("Không nhận là Boolean (không có toán tử viết hoa / ngoặc kép): xếp hạng tự do", d)
             return causes
         parsed = self.parse(t["query"])
         if not parsed.ranking_text.strip():
-            for d in fn:
+            for d in missed:
                 add("Chỉ có NOT: không còn từ để xếp hạng nên trả rỗng", d)
             return causes
+
+        # Tài liệu qua được bộ lọc Boolean của worker
         passed = {self.copies[i]["documentId"] for i in searcher._evaluate(parsed.tree, self, set(self.universe))}
         in_vocab = any(f in self.vocabulary for f in self.analyze(parsed.ranking_text))
-        for d in fn:
+        for d in missed:
             if d not in passed:
                 add("Tách từ: cụm nằm trong từ ghép khác hoặc dính với từ bên cạnh", d)
+            elif not in_vocab:
+                add("Từ hiếm bị cắt khỏi từ điển TF-IDF (min_df) nên điểm xếp hạng = 0", d)
             else:
-                add("Từ hiếm bị cắt khỏi từ điển TF-IDF (min_df) nên điểm xếp hạng = 0" if not in_vocab
-                    else "Vượt giới hạn 300 đoạn ứng viên khi xếp hạng", d)
-        for d in fp:
+                add("Vượt giới hạn 300 đoạn ứng viên khi xếp hạng", d)
+        for d in extra:
             add("Tách từ / đồng nghĩa: hệ thống khớp rộng hơn đáp án", d)
-        # Nhan nguyen nhan da kiem tra tay theo ngu canh (bool_judgments.CAUSES) thay cho nhan tu dong
-        CAUSES = judgments().CAUSES
+
+        # Nhãn nguyên nhân đã kiểm tra tay theo ngữ cảnh (bool_judgments.CAUSES) thay cho nhãn tự động
+        checked = judgments().CAUSES
         names = titles()
         fixed: dict[str, list[str]] = {}
         for cause, docs in causes.items():
             for d in docs:
-                fixed.setdefault(CAUSES.get((t["id"], names.get(d, d)), cause), []).append(d)
+                fixed.setdefault(checked.get((t["id"], names.get(d, d)), cause), []).append(d)
         return fixed
 
 
-def cmd_score() -> None:
-    BOOL_EXTRA = judgments().BOOL_EXTRA
+# ---------------------------------------------------------------- score
 
-    names = titles()
-    oracle = Oracle()
-    diag = Diagnosis(oracle.universe)
-    runs = json.loads(RUNS.read_text(encoding="utf-8"))
-    ts = topics()
+def score_sets(ts: list[dict], runs: dict, oracle: Oracle, diagnosis: Diagnosis) -> list[dict]:
+    """Phần 1: so tập kết quả với đáp án cho từng truy vấn."""
     rows = []
     for t in ts:
         truth = oracle.evaluate(t.get("oracle", t["query"]))
@@ -323,33 +357,39 @@ def cmd_score() -> None:
         p, r, f = prf(system, truth)
         rows.append({"t": t, "truth": truth, "system": system, "P": p, "R": r, "F1": f,
                      "exact": system == truth, "outside": system - oracle.universe,
-                     "causes": diag.classify(t, runs[t["id"]], truth - system, system - truth),
+                     "causes": diagnosis.classify(t, runs[t["id"]], truth - system, system - truth),
                      "capped": len(ranked) >= LIMIT, "run": runs[t["id"]]})
+    return rows
 
-    # ---- xep hang (R*): qrels v2 + nhan bo sung, gioi han trong pham vi
+
+def score_ranking(ts: list[dict], runs: dict, universe: set[str]) -> list[dict]:
+    """Phần 2: xếp hạng (R*) bằng qrels v3 + nhãn bổ sung, giới hạn trong phạm vi."""
     qrels = load_qrels()
-    for (link, doc), grade in BOOL_EXTRA.items():
+    for (link, doc), grade in judgments().BOOL_EXTRA.items():
         qrels[link].setdefault(doc, grade)
     measures = [nDCG @ 10, P @ 10, Judged @ 10]
+
     rank_rows = []
     for t in ts:
         if "link" not in t:
             continue
         link = t["link"]
-        qr = [ir_measures.Qrel(link, d, g) for d, g in qrels[link].items() if d in oracle.universe]
-        out = {"t": t, "n": len(runs[t["id"]]["results"]),
+        qr = [ir_measures.Qrel(link, d, g) for d, g in qrels[link].items() if d in universe]
+        row = {"t": t, "n": len(runs[t["id"]]["results"]),
                "rel": sum(1 for q in qr if q.relevance > 0)}
         for name, key in (("BOOLEAN", t["id"]), ("TFIDF", f"{t['id']}|free")):
-            res = runs[key]["results"]
-            run = {d["documentId"]: float(len(res) - i) for i, d in enumerate(res)}
-            vals = {str(m): 0.0 for m in measures}
+            results = runs[key]["results"]
+            run = {d["documentId"]: float(len(results) - i) for i, d in enumerate(results)}
+            values = {str(m): 0.0 for m in measures}
             if run:
                 for m in ir_measures.iter_calc(measures, qr, {link: run}):
-                    vals[str(m.measure)] = m.value
-            out[name] = vals
-        rank_rows.append(out)
+                    values[str(m.measure)] = m.value
+            row[name] = values
+        rank_rows.append(row)
+    return rank_rows
 
-    # ---- ghi file
+
+def write_detail_files(rows: list[dict], names: dict[str, str]) -> None:
     with (OUT / "bool_per_topic.tsv").open("w", encoding="utf-8") as fh:
         fh.write("topic\tcategory\tquery\tboolean\tsystem\ttruth\ttp\tP\tR\tF1\texact\n")
         for x in rows:
@@ -360,45 +400,61 @@ def cmd_score() -> None:
               for x in rows}
     (OUT / "bool_errors.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
 
+
+def summary_line(label: str, group: list) -> str:
+    return (f"| {label} | {len(group)} | {sum(x['exact'] for x in group)}/{len(group)} | "
+            f"{fmt(mean([x['P'] for x in group]))} | {fmt(mean([x['R'] for x in group]))} | "
+            f"{fmt(mean([x['F1'] for x in group]))} |")
+
+
+def id_span(group: list) -> str:
+    """Khoảng mã truy vấn của nhóm, vd "H01–H19"."""
+    return f"{group[0]['t']['id']}–{group[-1]['t']['id']}" if group else "–"
+
+
+def build_report(ts: list[dict], rows: list[dict], rank_rows: list[dict], universe: set[str]) -> list[str]:
+    # Tổng số tài liệu sai và các truy vấn bị ảnh hưởng theo từng nguyên nhân
     cause_count: dict[str, list] = {}
     for x in rows:
         for cause, docs in x["causes"].items():
-            c = cause_count.setdefault(cause, [0, set()])
-            c[0] += len(docs)
-            c[1].add(x["t"]["id"])
+            entry = cause_count.setdefault(cause, [0, set()])
+            entry[0] += len(docs)
+            entry[1].add(x["t"]["id"])
     core = [x for x in rows if x["t"]["category"] != "Xếp hạng" and not x["t"]["category"].startswith("Biên")]
     edge = [x for x in rows if x["t"]["category"].startswith("Biên")]
     rank = [x for x in rows if x["t"]["category"] == "Xếp hạng"]
 
-    def line(label: str, group: list) -> str:
-        return (f"| {label} | {len(group)} | {sum(x['exact'] for x in group)}/{len(group)} | "
-                f"{fmt(mean([x['P'] for x in group]))} | {fmt(mean([x['R'] for x in group]))} | "
-                f"{fmt(mean([x['F1'] for x in group]))} |")
-
-    span = lambda g: f"{g[0]['t']['id']}–{g[-1]['t']['id']}" if g else "–"
-    lines = [f"# Đánh giá truy vấn Boolean ({len(oracle.universe)} tài liệu có dữ liệu vị trí)", "",
-             f"{len(ts)} truy vấn · phạm vi {len(oracle.universe)} tài liệu (truy vấn gửi kèm documentIds) · "
+    lines = [f"# Đánh giá truy vấn Boolean ({len(universe)} tài liệu có dữ liệu vị trí)", "",
+             f"{len(ts)} truy vấn · phạm vi {len(universe)} tài liệu (truy vấn gửi kèm documentIds) · "
              f"đáp án tính độc lập từ văn bản gốc · giới hạn trả về {LIMIT} tài liệu/truy vấn · "
              f"tài liệu ngoài phạm vi bị trả về: {sum(len(x['outside']) for x in rows)}", "",
              "## Tổng hợp (đúng tập kết quả, trung bình macro)", "",
              "| Nhóm | Số truy vấn | Khớp tuyệt đối | Precision | Recall | F1 |", "|---|---:|---:|---:|---:|---:|",
-             line(f"Toán tử cơ bản ({span(core)})", core), line(f"Trường hợp biên ({span(edge)})", edge),
-             line(f"Truy vấn xếp hạng ({span(rank)})", rank), line("Tất cả", rows),
+             summary_line(f"Toán tử cơ bản ({id_span(core)})", core),
+             summary_line(f"Trường hợp biên ({id_span(edge)})", edge),
+             summary_line(f"Truy vấn xếp hạng ({id_span(rank)})", rank),
+             summary_line("Tất cả", rows),
              "", "## Nguyên nhân sai", "", "| Nguyên nhân | Số tài liệu sai | Truy vấn bị ảnh hưởng |", "|---|---:|---|"]
     for cause, (n, ids) in sorted(cause_count.items(), key=lambda kv: -kv[1][0]):
         lines.append(f"| {cause} | {n} | {', '.join(sorted(ids))} |")
+
     lines += ["", "## Từng truy vấn", "",
               "| Mã | Loại | Truy vấn | Boolean | Hệ thống | Đáp án | Đúng | P | R | F1 |",
               "|---|---|---|---|---:|---:|---:|---:|---:|---:|"]
     for x in rows:
-        q = x["t"]["query"].replace("|", "/")
-        lines.append(f"| {x['t']['id']} | {x['t']['category']} | `{q}` | {'có' if x['run']['booleanQuery'] else 'không'} | "
+        query = x["t"]["query"].replace("|", "/")
+        lines.append(f"| {x['t']['id']} | {x['t']['category']} | `{query}` | "
+                     f"{'có' if x['run']['booleanQuery'] else 'không'} | "
                      f"{len(x['system'])}{'+' if x['capped'] else ''} | {len(x['truth'])} | "
                      f"{len(x['system'] & x['truth'])} | {fmt(x['P'])} | {fmt(x['R'])} | {fmt(x['F1'])} |")
+
     lines += ["", "## Xếp hạng trong tập lọc (nDCG@10 / P@10 / Judged@10, trong phạm vi)", "",
               "| Mã | Truy vấn Boolean | Chủ đề gốc | TL liên quan | Số KQ | BOOLEAN | TF-IDF tự do |",
               "|---|---|---|---:|---:|---|---|"]
-    cell = lambda v: " / ".join(fmt(v[k]) for k in ("nDCG@10", "P@10", "Judged@10"))
+
+    def cell(values: dict) -> str:
+        return " / ".join(fmt(values[k]) for k in ("nDCG@10", "P@10", "Judged@10"))
+
     for x in rank_rows:
         lines.append(f"| {x['t']['id']} | `{x['t']['query']}` | {x['t']['link']} | {x['rel']} | {x['n']} | "
                      f"{cell(x['BOOLEAN'])} | {cell(x['TFIDF'])} |")
@@ -406,6 +462,20 @@ def cmd_score() -> None:
     for name in ("BOOLEAN", "TFIDF"):
         lines.append(f"- TB nDCG@10 {name}: {fmt(mean([x[name]['nDCG@10'] for x in rank_rows]))} · "
                      f"P@10: {fmt(mean([x[name]['P@10'] for x in rank_rows]))}")
+    return lines
+
+
+def cmd_score() -> None:
+    names = titles()
+    oracle = Oracle()
+    diagnosis = Diagnosis(oracle.universe)
+    runs = json.loads(RUNS.read_text(encoding="utf-8"))
+    ts = topics()
+
+    rows = score_sets(ts, runs, oracle, diagnosis)
+    rank_rows = score_ranking(ts, runs, oracle.universe)
+    write_detail_files(rows, names)
+    lines = build_report(ts, rows, rank_rows, oracle.universe)
     (OUT / "bool_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
 
