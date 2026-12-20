@@ -17,7 +17,8 @@ public interface DigitalCopyService {
 
     Resource downloadPdf(UUID digitalCopyId);
 
-    Resource readCurrentPdf(UUID documentId);
+    /** recordRead = false với các request tải tiếp từng phần, để một lần đọc chỉ ghi một lượt. */
+    Resource readCurrentPdf(UUID documentId, boolean recordRead);
 
     ProcessingStatusResponse getProcessingStatus(Long jobId);
 

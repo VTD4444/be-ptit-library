@@ -144,15 +144,17 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
 
     @Override
     @Transactional(readOnly = true)
-    public Resource readCurrentPdf(UUID documentId) {
+    public Resource readCurrentPdf(UUID documentId, boolean recordRead) {
         if (!documentRepository.existsById(documentId)) {
             throw new AppException(ErrorCode.DOCUMENT_NOT_FOUND);
         }
         DigitalCopy digitalCopy = digitalCopyRepository.findByDocumentIdAndIsCurrentTrue(documentId)
                 .orElseThrow(() -> new AppException(ErrorCode.DIGITAL_COPY_NOT_FOUND, "Tài liệu này chưa có bản số để đọc trực tuyến"));
         Resource resource = storageService.loadAsResource(digitalCopy.getFilePath());
-        SecurityUtils.getCurrentUserDetails()
-                .ifPresent(u -> eventPublisher.publishEvent(InteractionRecordedEvent.downloadOrRead(u.getId(), documentId)));
+        if (recordRead) {
+            SecurityUtils.getCurrentUserDetails()
+                    .ifPresent(u -> eventPublisher.publishEvent(InteractionRecordedEvent.downloadOrRead(u.getId(), documentId)));
+        }
         return resource;
     }
 

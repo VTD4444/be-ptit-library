@@ -12,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -47,10 +48,12 @@ public class DigitalCopyController {
     @GetMapping("/api/documents/{id}/read")
     @PreAuthorize("hasAnyRole('READER', 'LIBRARIAN', 'ADMIN')")
     @Operation(summary = "Doc truc tuyen ban so hien hanh cua dau sach (stream PDF, ho tro HTTP Range)")
-    public ResponseEntity<Resource> readOnline(@PathVariable("id") UUID documentId) {
-        Resource resource = digitalCopyService.readCurrentPdf(documentId);
-        // Tra ve ResponseEntity<Resource> de Spring tu xu ly header Range (PDF.js tai tung phan)
-        // cachePrivate cho phep chinh trinh duyet cua ban doc giu tam cac phan doan trang da doc (giam I/O dia)
+    public ResponseEntity<Resource> readOnline(@PathVariable("id") UUID documentId,
+                                               @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) {
+        // Chỉ request đầu (không có Range) mới ghi lượt đọc; các request tải từng phần sau đó thì không
+        Resource resource = digitalCopyService.readCurrentPdf(documentId, range == null);
+        // Trả về ResponseEntity<Resource> để Spring tự xử lý header Range (PDF.js tải từng phần)
+        // cachePrivate cho phép chính trình duyệt của bạn đọc giữ tạm các phân đoạn trang đã đọc (giảm I/O đĩa)
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + documentId + ".pdf\"")
