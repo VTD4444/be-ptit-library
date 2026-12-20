@@ -1,5 +1,6 @@
 package vn.edu.ptit.library.catalog.service.impl;
 
+import vn.edu.ptit.library.catalog.dto.MyReviewStatusDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -27,6 +28,8 @@ import vn.edu.ptit.library.catalog.repository.ReviewRepository;
 import vn.edu.ptit.library.catalog.service.DocumentInteractionService;
 import vn.edu.ptit.library.common.dto.PageResponse;
 import vn.edu.ptit.library.common.dto.PaginationRequest;
+import org.springframework.dao.DataIntegrityViolationException;
+import vn.edu.ptit.library.security.CustomUserDetails;
 import vn.edu.ptit.library.common.exception.AppException;
 import vn.edu.ptit.library.common.exception.ErrorCode;
 import vn.edu.ptit.library.common.util.SecurityUtils;
@@ -176,6 +179,7 @@ public class DocumentInteractionServiceImpl implements DocumentInteractionServic
         Document document = documentRepository.findById(documentId)
                 .orElseThrow(() -> new AppException(ErrorCode.DOCUMENT_NOT_FOUND));
 
+        // Mỗi người 1 đánh giá / tài liệu: gửi lại là sửa bản cũ
         Review review = reviewRepository.findByUserIdAndDocumentId(userId, documentId)
                 .orElseGet(() -> Review.builder()
                         .user(user)
@@ -186,9 +190,40 @@ public class DocumentInteractionServiceImpl implements DocumentInteractionServic
         String trimmedComment = request.getComment() != null ? request.getComment().trim() : null;
         review.setComment(StringUtils.hasText(trimmedComment) ? trimmedComment : null);
 
-        Review saved = reviewRepository.save(review);
+        Review saved;
+        try {
+            saved = reviewRepository.saveAndFlush(review);
+        } catch (DataIntegrityViolationException ex) {
+            // Hai lần gửi gần như cùng lúc: DB chỉ cho 1 đánh giá / người / tài liệu
+            throw new AppException(ErrorCode.DUPLICATE_RESOURCE, "Bạn đã gửi đánh giá cho tài liệu này, hãy tải lại trang rồi sửa");
+        }
         eventPublisher.publishEvent(InteractionRecordedEvent.rate(userId, documentId, saved.getRating()));
         return toReviewDto(saved, user, documentId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MyReviewStatusDto getMyReview(UUID documentId) {
+        UUID userId = SecurityUtils.getCurrentUserIdOrThrow();
+        return new MyReviewStatusDto(reviewRepository.findByUserIdAndDocumentId(userId, documentId)
+                .map(review -> toReviewDto(review, review.getUser(), documentId))
+                .orElse(null));
+    }
+
+    @Override
+    @Transactional
+    public void deleteReview(Long reviewId) {
+        CustomUserDetails current = SecurityUtils.getCurrentUserDetails()
+                .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
+
+        boolean isStaff = "LIBRARIAN".equalsIgnoreCase(current.getRole()) || "ADMIN".equalsIgnoreCase(current.getRole());
+        boolean isOwner = review.getUser().getId().equals(current.getId());
+        if (!isStaff && !isOwner) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Bạn chỉ được xoá đánh giá của chính mình");
+        }
+        reviewRepository.delete(review);
     }
 
     @Override

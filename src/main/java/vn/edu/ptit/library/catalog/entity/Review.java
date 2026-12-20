@@ -9,6 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -18,7 +19,8 @@ import vn.edu.ptit.library.common.audit.BaseAuditableEntity;
 import vn.edu.ptit.library.user.entity.User;
 
 @Entity
-@Table(name = "reviews", schema = "public")
+@Table(name = "reviews", schema = "public",
+        uniqueConstraints = @UniqueConstraint(name = "uq_reviews_user_document", columnNames = {"user_id", "document_id"}))
 @Getter
 @Setter
 @Builder

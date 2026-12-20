@@ -1,9 +1,12 @@
 package vn.edu.ptit.library.catalog.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+import vn.edu.ptit.library.catalog.dto.MyReviewStatusDto;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,6 +54,20 @@ public class DocumentInteractionController {
             @PathVariable("documentId") UUID documentId,
             @Valid @RequestBody ReviewRequestDto request) {
         return ApiResponse.success("Gửi đánh giá thành công", interactionService.addOrUpdateReview(documentId, request));
+    }
+
+    @GetMapping("/reviews/{documentId}/mine")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Danh gia cua nguoi dung hien tai cho tai lieu (de sua)")
+    public ApiResponse<MyReviewStatusDto> getMyReview(@PathVariable("documentId") UUID documentId) {
+        return ApiResponse.success(interactionService.getMyReview(documentId));
+    }
+
+    @DeleteMapping("/reviews/item/{reviewId}")
+    @Operation(summary = "Xoa danh gia: nguoi viet xoa cua minh, thu thu / admin xoa duoc moi danh gia")
+    public ApiResponse<Void> deleteReview(@PathVariable("reviewId") Long reviewId) {
+        interactionService.deleteReview(reviewId);
+        return ApiResponse.success("Đã xoá đánh giá", null);
     }
 
     @GetMapping("/reviews/{documentId}")

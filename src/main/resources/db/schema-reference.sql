@@ -139,7 +139,8 @@ CREATE TABLE IF NOT EXISTS public.reviews (
     rating INTEGER CHECK (rating >= 1 AND rating <= 5),
     comment TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_reviews_user_document UNIQUE (user_id, document_id)
 );
 
 -- 12. loan_policies

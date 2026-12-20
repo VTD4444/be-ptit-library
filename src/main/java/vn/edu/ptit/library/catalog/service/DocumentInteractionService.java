@@ -1,5 +1,6 @@
 package vn.edu.ptit.library.catalog.service;
 
+import vn.edu.ptit.library.catalog.dto.MyReviewStatusDto;
 import vn.edu.ptit.library.catalog.dto.DocumentReviewsResponseDto;
 import vn.edu.ptit.library.catalog.dto.FavoriteDocumentDto;
 import vn.edu.ptit.library.catalog.dto.FavoriteToggleResponseDto;
@@ -19,6 +20,11 @@ public interface DocumentInteractionService {
     PageResponse<FavoriteDocumentDto> getMyFavorites(PaginationRequest request);
 
     ReviewDto addOrUpdateReview(UUID documentId, ReviewRequestDto request);
+
+    /** Người viết tự xoá đánh giá của mình; thủ thư / admin xoá được đánh giá của bất kỳ ai. */
+    void deleteReview(Long reviewId);
+
+    MyReviewStatusDto getMyReview(UUID documentId);
 
     DocumentReviewsResponseDto getDocumentReviews(UUID documentId, PaginationRequest request);
 }

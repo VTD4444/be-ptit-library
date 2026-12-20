@@ -50,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -178,7 +179,7 @@ class DocumentInteractionServiceTest {
         when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
         when(documentRepository.findById(document.getId())).thenReturn(Optional.of(document));
         when(reviewRepository.findByUserIdAndDocumentId(reader.getId(), document.getId())).thenReturn(Optional.empty());
-        when(reviewRepository.save(any(Review.class))).thenAnswer(inv -> {
+        when(reviewRepository.saveAndFlush(any(Review.class))).thenAnswer(inv -> {
             Review r = inv.getArgument(0);
             r.setId(55L);
             return r;
@@ -195,6 +196,41 @@ class DocumentInteractionServiceTest {
         assertEquals("Nguyen Van A", dto.getUserFullName());
         assertNotNull(dto.getUser());
         assertEquals("B21DCCN001", dto.getUser().getUserCode());
+    }
+
+    @Test
+    void addOrUpdateReview_secondSubmit_shouldUpdateExistingReview() {
+        Review existing = Review.builder().id(7L).user(reader).document(document).rating(2).build();
+        when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
+        when(documentRepository.findById(document.getId())).thenReturn(Optional.of(document));
+        when(reviewRepository.findByUserIdAndDocumentId(reader.getId(), document.getId())).thenReturn(Optional.of(existing));
+        when(reviewRepository.saveAndFlush(existing)).thenReturn(existing);
+
+        ReviewDto dto = service.addOrUpdateReview(document.getId(), ReviewRequestDto.builder().rating(5).build());
+
+        assertEquals(7L, dto.getId());
+        assertEquals(5, dto.getRating());
+    }
+
+    @Test
+    void deleteReview_byOwner_shouldDelete() {
+        Review mine = Review.builder().id(8L).user(reader).document(document).rating(3).build();
+        when(reviewRepository.findById(8L)).thenReturn(Optional.of(mine));
+
+        service.deleteReview(8L);
+
+        verify(reviewRepository).delete(mine);
+    }
+
+    @Test
+    void deleteReview_ofAnotherReader_shouldBeForbidden() {
+        User other = User.builder().id(UUID.randomUUID()).role("READER").build();
+        Review theirs = Review.builder().id(9L).user(other).document(document).rating(1).build();
+        when(reviewRepository.findById(9L)).thenReturn(Optional.of(theirs));
+
+        AppException ex = assertThrows(AppException.class, () -> service.deleteReview(9L));
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        verify(reviewRepository, never()).delete(any(Review.class));
     }
 
     @Test

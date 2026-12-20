@@ -27,6 +27,7 @@ public enum ErrorCode {
     PHYSICAL_COPY_NOT_FOUND(1201, "Không tìm thấy bản sách vật lý", HttpStatus.NOT_FOUND),
     DIGITAL_COPY_NOT_FOUND(1202, "Không tìm thấy bản tài liệu số", HttpStatus.NOT_FOUND),
     AUTHOR_NOT_FOUND(1203, "Không tìm thấy tác giả", HttpStatus.NOT_FOUND),
+    REVIEW_NOT_FOUND(1204, "Không tìm thấy đánh giá", HttpStatus.NOT_FOUND),
 
     // --- Circulation, Holds & Fines (1300 - 1399) ---
     COPY_NOT_AVAILABLE(1300, "Bản sách vật lý hiện không sẵn sàng để mượn", HttpStatus.BAD_REQUEST),
