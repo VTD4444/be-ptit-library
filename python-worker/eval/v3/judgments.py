@@ -1,7 +1,7 @@
 """
-Nhan lien quan bo v3 (Claude cham, can nguoi ra soat). Chi so = vi tri cap trong out/pool.tsv cua tung chu de
-(thu tu gop top-10 tfidf -> vector -> hybrid). Cap trong pool khong liet ke = 0.
-Thang: 2 = trinh bay truc tiep chu de, 1 = lien quan mot phan / nhac den dung doi tuong, 0 = khong.
+Nhãn liên quan bộ v3 (Claude chấm, cần người rà soát). Chỉ số = vị trí cặp trong out/pool.tsv của từng chủ đề
+(thứ tự gộp top-10 tfidf -> vector -> hybrid). Cặp trong pool không liệt kê = 0.
+Thang: 2 = trình bày trực tiếp chủ đề, 1 = liên quan một phần / nhắc đến đúng đối tượng, 0 = không.
 """
 GRADES = {
     "A01": {0: 2, 1: 2, 2: 2, 3: 2, 4: 1, 5: 2, 6: 2, 10: 2},
@@ -68,12 +68,20 @@ GRADES = {
     "G10": {0: 2, 1: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 1, 7: 2, 8: 2, 9: 1, 11: 1},
     "F01": {}, "F02": {}, "F03": {}, "F04": {}, "F05": {}, "F06": {}, "F07": {}, "F08": {},
 }
+# Không bổ sung nhãn ngoài pool và không gộp nhãn giữa các chủ đề (ir_eval đọc dòng OUTSIDE_POOL)
 OUTSIDE_POOL = {}
 SAME_AS = {}
 
-# Vong 2: cap moi vao top-10 sau khi sinh du embedding (out/pool.r2.tsv)
+# Vòng 2: cặp mới vào top-10 sau khi sinh đủ embedding (out/pool.r2.tsv)
 GRADES2 = {
     "A02": {}, "A08": {}, "A10": {}, "B02": {}, "B04": {}, "B08": {}, "B14": {},
     "C05": {0: 1}, "C07": {0: 1}, "C09": {}, "D02": {}, "D03": {}, "D06": {},
     "E08": {0: 1, 1: 1}, "F01": {},
+}
+
+# Vòng 3: cặp mới vào top-10 sau khi nâng TFIDF_MAX_FEATURES lên 300000 (out/pool.r3.tsv)
+GRADES3 = {
+    "A05": {0: 2, 1: 2, 2: 1, 3: 1}, "A09": {}, "B02": {}, "B11": {}, "B14": {}, "C03": {}, "C04": {},
+    "C05": {}, "C07": {}, "C09": {}, "D01": {}, "E03": {}, "E05": {}, "G03": {}, "G04": {}, "G05": {},
+    "G08": {}, "F02": {}, "F03": {}, "F07": {}, "F08": {},
 }

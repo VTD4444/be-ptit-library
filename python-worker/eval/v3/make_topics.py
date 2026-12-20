@@ -1,20 +1,23 @@
-"""Sinh eval/v3/topics.jsonl (70 chu de xep hang) va eval/v3/bool_topics.jsonl (30 truy van Boolean)."""
+"""Sinh eval/v3/topics.jsonl (70 chủ đề xếp hạng) và eval/v3/bool_topics.jsonl (30 truy vấn Boolean)."""
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
+# ---------------------------------------------------------------- 70 chủ đề xếp hạng
+
 T = []
 
 
 def add(i, group, domain, query, narrative, target=None):
+    """Thêm một chủ đề; target: nhan đề tài liệu đích (nhóm G)."""
     t = {"id": i, "group": group, "domain": domain, "query": query, "narrative": narrative}
     if target:
         t["target"] = target
     T.append(t)
 
 
-# A. Ten rieng / tu hiem (10)
+# A. Tên riêng / từ hiếm (10)
 add("A01", "A", "cntt", "Bellman-Ford", "Liên quan: thuật toán Bellman-Ford tìm đường đi ngắn nhất (cho phép cạnh âm, phát hiện chu trình âm).")
 add("A02", "A", "cntt", "Knuth-Morris-Pratt", "Liên quan: thuật toán so khớp chuỗi KMP, hàm tiền tố / bảng next. Mức 1 nếu chỉ nhắc tên.")
 add("A03", "A", "dtvt", "mã Hamming", "Liên quan: mã Hamming phát hiện và sửa lỗi, khoảng cách Hamming, bit kiểm tra chẵn lẻ.")
@@ -26,7 +29,7 @@ add("A08", "A", "attt", "Diffie-Hellman", "Liên quan: giao thức trao đổi k
 add("A09", "A", "cntt", "máy Turing", "Liên quan: mô hình máy Turing, tính toán được, Alan Turing và phép thử Turing.")
 add("A10", "A", "kinhte", "Frederick Taylor", "Liên quan: thuyết quản trị khoa học của Taylor, định mức lao động, trả lương theo sản phẩm.")
 
-# B. Thuat ngu chuyen nganh (14)
+# B. Thuật ngữ chuyên ngành (14)
 add("B01", "B", "dtvt", "định lý Thevenin và Norton", "Liên quan: mạch tương đương Thevenin/Norton, cách xác định nguồn và điện trở tương đương.")
 add("B02", "B", "cntt", "chuẩn hóa cơ sở dữ liệu dạng chuẩn 3NF", "Liên quan: phụ thuộc hàm, các dạng chuẩn 1NF-3NF/BCNF, tách lược đồ quan hệ.")
 add("B03", "B", "kinhte", "khấu hao tài sản cố định", "Liên quan: khái niệm và phương pháp tính khấu hao TSCĐ (đường thẳng, số dư giảm dần...), hạch toán khấu hao.")
@@ -42,7 +45,7 @@ add("B12", "B", "cntt", "kế thừa và đa hình", "Liên quan: kế thừa, �
 add("B13", "B", "kinhte", "thư tín dụng L/C", "Liên quan: phương thức thanh toán tín dụng chứng từ, quy trình mở và thanh toán L/C, UCP 600.")
 add("B14", "B", "coban", "định luật bảo toàn động lượng", "Liên quan: phát biểu và ứng dụng định luật bảo toàn động lượng, va chạm.")
 
-# C. Cau hoi tu nhien (12)
+# C. Câu hỏi tự nhiên (12)
 add("C01", "C", "cntt", "làm sao sắp xếp một dãy số thật nhanh khi dữ liệu rất lớn", "Liên quan: các thuật toán sắp xếp hiệu quả (quick sort, merge sort, heap sort), độ phức tạp O(n log n).")
 add("C02", "C", "kinhte", "làm thế nào để giữ chân khách hàng cũ", "Liên quan: duy trì/chăm sóc khách hàng, lòng trung thành, quản trị quan hệ khách hàng.")
 add("C03", "C", "attt", "vì sao không nên dùng chung một mật khẩu cho nhiều trang web", "Liên quan: rủi ro lộ mật khẩu, tấn công dò mật khẩu, chính sách mật khẩu và xác thực an toàn.")
@@ -56,7 +59,7 @@ add("C10", "C", "kinhte", "vì sao giá cổ phiếu lên xuống mỗi ngày", 
 add("C11", "C", "phothong", "làm sao để ghi nhớ lâu và tập trung khi học", "Liên quan: kỹ thuật ghi nhớ, tăng khả năng tập trung, phương pháp học hiệu quả.")
 add("C12", "C", "cntt", "làm sao kiểm tra một số có phải số nguyên tố hay không", "Liên quan: thuật toán kiểm tra số nguyên tố, sàng Eratosthenes, kiểm tra xác suất.")
 
-# D. Tieng Anh (8)
+# D. Tiếng Anh (8)
 add("D01", "D", "cntt", "dynamic programming", "Liên quan: quy hoạch động, công thức truy hồi, bảng phương án.")
 add("D02", "D", "attt", "denial of service attack", "Liên quan: tấn công từ chối dịch vụ DoS/DDoS và biện pháp phòng chống.")
 add("D03", "D", "kinhte", "brand equity", "Liên quan: tài sản thương hiệu, giá trị thương hiệu và cách đo lường.")
@@ -66,7 +69,7 @@ add("D06", "D", "kinhte", "supply chain management", "Liên quan: quản trị c
 add("D07", "D", "cntt", "object oriented design patterns", "Liên quan: mẫu thiết kế hướng đối tượng (singleton, factory, observer...), kiến trúc phần mềm.")
 add("D08", "D", "kinhte", "search engine optimization", "Liên quan: tối ưu hóa công cụ tìm kiếm SEO, từ khóa, xếp hạng trang.")
 
-# E. Doan van dai (8)
+# E. Đoạn văn dài (8)
 add("E01", "E", "cntt", "Một thuật toán chia bài toán lớn thành các bài toán con giống nhau nhưng kích thước nhỏ hơn, giải đệ quy từng bài toán con rồi kết hợp lời giải của chúng lại để được lời giải của bài toán ban đầu, ví dụ như sắp xếp trộn.", "Liên quan: chiến lược chia để trị (divide and conquer), sắp xếp trộn, tìm kiếm nhị phân.")
 add("E02", "E", "kinhte", "Khi lạm phát tăng cao, ngân hàng trung ương thường tăng lãi suất và thu hẹp lượng tiền trong lưu thông để kiềm chế giá cả, nhưng điều đó có thể làm chậm tăng trưởng kinh tế.", "Liên quan: chính sách tiền tệ, công cụ lãi suất, kiểm soát lạm phát.")
 add("E03", "E", "attt", "Kẻ tấn công giả mạo một email từ ngân hàng, dẫn dụ người dùng bấm vào đường liên kết tới trang web giả và nhập tên đăng nhập, mật khẩu để đánh cắp thông tin tài khoản.", "Liên quan: tấn công lừa đảo phishing, kỹ nghệ xã hội, phòng chống.")
@@ -76,7 +79,7 @@ add("E06", "E", "cntt", "Mỗi đối tượng gom dữ liệu và các phương
 add("E07", "E", "coban", "Mọi sự vật, hiện tượng đều tồn tại trong mối liên hệ phổ biến và luôn vận động, phát triển không ngừng thông qua sự đấu tranh giữa các mặt đối lập.", "Liên quan: phép biện chứng duy vật, nguyên lý mối liên hệ phổ biến, quy luật mâu thuẫn.")
 add("E08", "E", "kinhte", "Người bán sử dụng nhiều kênh như cửa hàng, website và mạng xã hội, đồng bộ hàng tồn kho và dữ liệu khách hàng để mang lại trải nghiệm mua sắm liền mạch.", "Liên quan: bán lẻ đa kênh/omnichannel, bán lẻ trực tuyến, quản trị kênh phân phối.")
 
-# G. Tim dung tai lieu (10)
+# G. Tìm đúng tài liệu (10)
 add("G01", "G", "dtvt", "lập trình bộ điều khiển logic khả trình bằng ngôn ngữ ladder", "Liên quan: tài liệu về PLC và lập trình ladder.", ["Kỹ thuật logic khả trình PLC"])
 add("G02", "G", "dtvt", "nhận dạng và tổng hợp tiếng nói", "Liên quan: xử lý tiếng nói.", ["Bài giảng Xử lý tiếng nói"])
 add("G03", "G", "attt", "giấu tin trong ảnh và thủy vân số", "Liên quan: kỹ thuật giấu tin, watermarking.", ["Bài giảng Các kỹ thuật giấu tin"])
@@ -88,7 +91,7 @@ add("G08", "G", "phothong", "cậu bé Zezé và cây cam trong vườn nhà", "
 add("G09", "G", "phothong", "thuốc trừ sâu DDT gây hại cho chim và môi trường", "Liên quan: sách Mùa xuân vắng lặng của Rachel Carson.", ["Mùa Xuân Vắng Lặng"])
 add("G10", "G", "kinhte", "định giá trái phiếu và thẩm định dự án đầu tư bằng NPV, IRR", "Liên quan: lập và thẩm định dự án đầu tư.", ["Lập và thẩm định dự án đầu tư - tập 1"])
 
-# F. Khong co dap an trong kho (8)
+# F. Không có đáp án trong kho (8)
 for i, q in enumerate(["Log4Shell", "cách làm bánh chưng ngày Tết", "luật việt vị trong bóng đá", "Terraform infrastructure as code",
                        "cách trồng hoa lan hồ điệp", "điều trị bệnh sốt xuất huyết", "cách thay dầu nhớt xe máy định kỳ", "kỹ thuật bơi ếch cho người mới"], 1):
     add(f"F{i:02d}", "F", "ngoai", q, "Kho không có tài liệu về chủ đề này: mọi kết quả đều không liên quan.")
@@ -96,10 +99,13 @@ for i, q in enumerate(["Log4Shell", "cách làm bánh chưng ngày Tết", "lu�
 assert len(T) == 70, len(T)
 (ROOT / "topics.jsonl").write_text("\n".join(json.dumps(t, ensure_ascii=False) for t in T) + "\n", encoding="utf-8")
 
+# ---------------------------------------------------------------- 30 truy vấn Boolean
+
 B = []
 
 
 def b(i, cat, query, intent, **kw):
+    """Thêm một truy vấn Boolean; oracle: truy vấn dùng tính đáp án, link: chủ đề gốc để so xếp hạng."""
     B.append({"id": i, "category": cat, "query": query, "intent": intent, **kw})
 
 

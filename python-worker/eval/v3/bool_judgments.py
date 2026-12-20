@@ -1,6 +1,7 @@
-"""Nhan bo sung cho bo Boolean v3 (da kiem tra tay theo van ban goc va chi muc cua worker, 13/12/2026).
-CAUSES: (ma truy van, nhan de) -> nguyen nhan sai (ghi de nhan tu dong cua bool_eval.Diagnosis).
-BOOL_EXTRA: (ma chu de goc, document_id) -> muc lien quan cho tai lieu xep hang chua co trong qrels.
+"""
+Nhãn bổ sung cho bộ Boolean v3 (đã kiểm tra tay theo văn bản gốc và chỉ mục của worker, 13/12/2026).
+CAUSES: (mã truy vấn, nhan đề) -> nguyên nhân sai (ghi đè nhãn tự động của bool_eval.Diagnosis).
+BOOL_EXTRA: (mã chủ đề gốc, document_id) -> mức liên quan cho tài liệu xếp hạng chưa có trong qrels.
 """
 MARKET = "Rút gọn từ tiếng Anh: marketing → market nên khớp cả \"market\" (market segment, old market street)"
 LOWFREQ = "Từ chỉ xuất hiện 1–2 lần trong tài liệu không có trong chỉ mục đảo TF-IDF của bản số"
