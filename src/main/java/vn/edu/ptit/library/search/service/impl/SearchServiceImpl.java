@@ -38,6 +38,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 @Slf4j
 @Service
@@ -61,6 +63,7 @@ public class SearchServiceImpl implements SearchService {
     private final UserRepository userRepository;
     private final ContentSearchRepository contentSearchRepository;
     private final DocumentRepository documentRepository;
+    private final Executor taskExecutor;
 
     // Ngưỡng cosine TF-IDF tối thiểu để coi là khớp
     @Value("${app.search.min-score:0.05}")
@@ -309,16 +312,27 @@ public class SearchServiceImpl implements SearchService {
         return SearchTextUtils.buildSnippet(passage.snippet(), terms, maxChars);
     }
 
+    /**
+     * Ghi nhật ký tìm kiếm ở luồng nền: người dùng không phải chờ thêm 2 lượt đi về DB (tra khoa + ghi job).
+     * SecurityContext không sang được luồng khác nên lấy id người dùng trước.
+     */
     private void logSearch(String query, Double maxScore, int resultCount) {
         UUID currentUserId = SecurityUtils.getCurrentUserDetails().map(u -> u.getId()).orElse(null);
-        Long departmentId = null;
-        if (currentUserId != null) {
-            departmentId = userRepository.findById(currentUserId)
-                    .map(User::getDepartment)
-                    .map(d -> d.getId())
-                    .orElse(null);
+        try {
+            taskExecutor.execute(() -> {
+                Long departmentId = null;
+                if (currentUserId != null) {
+                    departmentId = userRepository.findById(currentUserId)
+                            .map(User::getDepartment)
+                            .map(d -> d.getId())
+                            .orElse(null);
+                }
+                indexingJobService.enqueueSearchLogJob(currentUserId, departmentId, query, maxScore, resultCount);
+            });
+        } catch (RejectedExecutionException ex) {
+            // Hàng đợi đầy: bỏ qua một bản ghi nhật ký, không làm hỏng kết quả tìm kiếm
+            log.warn("Bo qua ghi nhat ky tim kiem vi hang doi luong nen day: {}", ex.getMessage());
         }
-        indexingJobService.enqueueSearchLogJob(currentUserId, departmentId, query, maxScore, resultCount);
     }
 
     private static <T> List<T> nullToEmpty(List<T> list) {
