@@ -1,13 +1,13 @@
 """
-Mo hinh TF-IDF + do tuong dong cosine (XLVB muc 1.5 - 1.9) va inverted file muc tai lieu (Lecture 8).
+Mô hình TF-IDF + độ tương đồng cosine (XLVB mục 1.5 - 1.9) và inverted file mức tài liệu (Lecture 8).
 
-Moi chunk trong search_document_chunks la mot "van ban" d_j. Thu muc MODEL_DIR luu:
-  vocabulary.json  - tu dien V (dac trung -> chi so cot)
-  idf.npy          - vector IDF, dung lai cho truy van
-  matrix.npz       - ma tran dac trung X (N x V) da chuan hoa L2, luu dang ma tran thua
-  documents.json   - danh sach van ban: hang -> chunk_id, ban so (copy) chua chunk
-  inverted.json    - inverted file: term -> danh sach ban so chua term (dung cho loc Boolean)
-Vi tri chi tiet cua term (doan, cau, tu) nam o copy_store (positional index theo tung ban so).
+Mỗi chunk trong search_document_chunks là một "văn bản" d_j. Thư mục MODEL_DIR lưu:
+  vocabulary.json  - từ điển V (đặc trưng -> chỉ số cột)
+  idf.npy          - vector IDF, dùng lại cho truy vấn
+  matrix.npz       - ma trận đặc trưng X (N x V) đã chuẩn hoá L2, lưu dạng ma trận thưa
+  documents.json   - danh sách văn bản: hàng -> chunk_id, bản số (copy) chứa chunk
+  inverted.json    - inverted file: term -> danh sách bản số chứa term (dùng cho lọc Boolean)
+Vị trí chi tiết của term (đoạn, câu, từ) nằm ở copy_store (positional index theo từng bản số).
 """
 import json
 import logging
@@ -29,6 +29,9 @@ from app.text_preprocess import analyze, ngrams, preprocess
 
 log = logging.getLogger(__name__)
 
+# Đổi tên thư mục trên Windows có thể bị khoá tạm thời (antivirus, indexer): số lần thử lại
+SAVE_RENAME_ATTEMPTS = 10
+
 
 class TfidfIndex:
     def __init__(self, vocabulary: dict[str, int], idf: np.ndarray, matrix: sparse.csr_matrix,
@@ -37,83 +40,89 @@ class TfidfIndex:
         self.vocabulary = vocabulary
         self.idf = idf
         self.matrix = matrix
-        self.chunk_ids = chunk_ids
+        self.chunk_ids = chunk_ids  # hàng -> chunk_id
         self.chunk_rows = {chunk_id: row for row, chunk_id in enumerate(chunk_ids)}
-        self.chunk_copy = np.array(chunk_copy, dtype=np.int64)
+        self.chunk_copy = np.array(chunk_copy, dtype=np.int64)  # hàng -> chỉ số bản số
         self.copies = copies  # [{"copyId", "documentId"}]
         self.inverted = inverted
         self.built_at = built_at
-        self.copy_index = {c["copyId"]: i for i, c in enumerate(copies)}
+
+        self.copy_index = {copy["copyId"]: i for i, copy in enumerate(copies)}
         self.document_copies: dict[str, list[int]] = defaultdict(list)
-        for i, c in enumerate(copies):
-            self.document_copies[c["documentId"]].append(i)
+        for i, copy in enumerate(copies):
+            self.document_copies[copy["documentId"]].append(i)
 
     @property
     def size(self) -> int:
         return len(self.chunk_ids)
 
     def postings(self, term: str) -> set[int]:
+        """Các bản số chứa term (inverted file)."""
         return set(self.inverted.get(term, ()))
 
     def copies_of_documents(self, document_ids: set[str]) -> set[int]:
-        return {i for d in document_ids for i in self.document_copies.get(d, ())}
+        return {i for document_id in document_ids for i in self.document_copies.get(document_id, ())}
 
     def vectorize_query(self, text: str) -> sparse.csr_matrix:
-        """XLVB muc 1.9 buoc 2: dem tu co trong V (bo qua tu ngoai tu dien) -> sublinear TF -> nhan IDF -> chuan hoa L2."""
-        counts = Counter(f for f in analyze(text) if f in self.vocabulary)
-        cols = np.array([self.vocabulary[f] for f in counts], dtype=np.int64)
-        values = np.array([1 + math.log(tf) for tf in counts.values()], dtype=np.float64) * self.idf[cols]
+        """
+        XLVB mục 1.9 bước 2: đếm từ có trong V (bỏ qua từ ngoài từ điển) -> sublinear TF -> nhân IDF
+        -> chuẩn hoá L2.
+        """
+        counts = Counter(feature for feature in analyze(text) if feature in self.vocabulary)
+        cols = np.array([self.vocabulary[feature] for feature in counts], dtype=np.int64)
+        tf = np.array([1 + math.log(count) for count in counts.values()], dtype=np.float64)
+        values = tf * self.idf[cols]
+
         norm = np.linalg.norm(values)
         if norm > 0:
             values /= norm
-        return sparse.csr_matrix((values, (np.zeros(len(cols), dtype=np.int64), cols)),
-                                 shape=(1, len(self.vocabulary)))
+        rows = np.zeros(len(cols), dtype=np.int64)
+        return sparse.csr_matrix((values, (rows, cols)), shape=(1, len(self.vocabulary)))
 
     def search_chunks(self, text: str, top_k: int, allowed_copies: set[int] | None = None) -> list[tuple[int, float]]:
-        """Tra ve (hang chunk, cosine) giam dan. allowed_copies: chi cham diem chunk cua cac ban so nay."""
+        """Trả về (hàng chunk, cosine) giảm dần. allowed_copies: chỉ chấm điểm chunk của các bản số này."""
         if self.size == 0 or (allowed_copies is not None and not allowed_copies):
             return []
-        q = self.vectorize_query(text)
-        if q.nnz == 0:
+        query = self.vectorize_query(text)
+        if query.nnz == 0:
             return []
-        # XLVB muc 1.9 buoc 3: s = X q^T (X va q deu da chuan hoa L2 nen tich vo huong chinh la cosine)
-        scores = np.asarray((self.matrix @ q.T).todense()).ravel()
-        if allowed_copies is not None:
-            scores = np.where(np.isin(self.chunk_copy, list(allowed_copies)), scores, 0.0)
 
-        # XLVB muc 1.9 buoc 4: lay top-n theo diem giam dan
+        # XLVB mục 1.9 bước 3: s = X q^T (X và q đều đã chuẩn hoá L2 nên tích vô hướng chính là cosine)
+        scores = np.asarray((self.matrix @ query.T).todense()).ravel()
+        if allowed_copies is not None:
+            is_allowed = np.isin(self.chunk_copy, list(allowed_copies))
+            scores = np.where(is_allowed, scores, 0.0)
+
+        # XLVB mục 1.9 bước 4: lấy top-k theo điểm giảm dần
         candidates = np.flatnonzero(scores > 0)
         if candidates.size > top_k:
+            # argpartition chọn nhanh k phần tử lớn nhất (chưa sắp xếp)
             candidates = candidates[np.argpartition(-scores[candidates], top_k - 1)[:top_k]]
         candidates = candidates[np.argsort(-scores[candidates])]
-        return [(int(i), float(scores[i])) for i in candidates]
+        return [(int(row), float(scores[row])) for row in candidates]
+
+    # ---------------------------------------------------------------- Lưu / nạp
 
     def save(self, directory) -> None:
+        # Ghi vào thư mục tạm rồi thay nguyên thư mục, để không bao giờ đọc phải mô hình ghi dở
         tmp = directory.with_name(directory.name + ".tmp")
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir(parents=True)
+
         (tmp / "vocabulary.json").write_text(json.dumps(self.vocabulary, ensure_ascii=False), encoding="utf-8")
         np.save(tmp / "idf.npy", self.idf)
         sparse.save_npz(tmp / "matrix.npz", self.matrix)
-        (tmp / "documents.json").write_text(json.dumps({
+        documents = {
             "builtAt": self.built_at,
             "chunkIds": self.chunk_ids,
             "chunkCopy": self.chunk_copy.tolist(),
             "copies": self.copies,
-        }), encoding="utf-8")
+        }
+        (tmp / "documents.json").write_text(json.dumps(documents), encoding="utf-8")
         (tmp / "inverted.json").write_text(json.dumps(self.inverted, ensure_ascii=False), encoding="utf-8")
-        # Thay the nguyen thu muc de khong bao gio doc phai mo hinh ghi do dang
+
         shutil.rmtree(directory, ignore_errors=True)
-        # Windows: thu muc vua xoa / file vua ghi co the con bi khoa tam thoi (antivirus, indexer) -> thu lai
-        for attempt in range(10):
-            try:
-                tmp.rename(directory)
-                return
-            except PermissionError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.5 * (attempt + 1))
-                shutil.rmtree(directory, ignore_errors=True)
+        _rename_with_retry(tmp, directory)
 
     @classmethod
     def load(cls, directory) -> "TfidfIndex":
@@ -134,34 +143,50 @@ class TfidfIndex:
         return cls({}, np.zeros(0), sparse.csr_matrix((0, 0)), [], [], [], {}, _now())
 
 
+def _rename_with_retry(source, target) -> None:
+    """Windows: thư mục vừa xoá / file vừa ghi có thể còn bị khoá tạm thời (antivirus, indexer) -> thử lại."""
+    for attempt in range(SAVE_RENAME_ATTEMPTS):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if attempt == SAVE_RENAME_ATTEMPTS - 1:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+            shutil.rmtree(target, ignore_errors=True)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _fit(token_lists: list[list[str]]) -> TfidfVectorizer:
-    """Fit tren danh sach tu da tien xu ly; analyzer chi con gom dong nghia + ghep unigram/bigram."""
-    def make(min_df, max_df):
-        # sublinear_tf: TF' = 1 + ln(TF) (muc 1.6.1); smooth_idf: IDF = ln((1+|D|)/(1+DF)) + 1 (muc 1.5);
-        # norm l2 (muc 1.6.2); min_df / max_df / max_features: cat tia tu dien (muc 1.4)
-        return TfidfVectorizer(analyzer=ngrams, sublinear_tf=True, smooth_idf=True, norm="l2",
-                               min_df=min_df, max_df=max_df, max_features=config.TFIDF_MAX_FEATURES)
+# ---------------------------------------------------------------- Lập chỉ mục
 
-    vectorizer = make(config.TFIDF_MIN_DF, config.TFIDF_MAX_DF)
+def _make_vectorizer(min_df, max_df) -> TfidfVectorizer:
+    # sublinear_tf: TF' = 1 + ln(TF) (mục 1.6.1); smooth_idf: IDF = ln((1+|D|)/(1+DF)) + 1 (mục 1.5);
+    # norm l2 (mục 1.6.2); min_df / max_df / max_features: cắt tỉa từ điển (mục 1.4)
+    return TfidfVectorizer(analyzer=ngrams, sublinear_tf=True, smooth_idf=True, norm="l2",
+                           min_df=min_df, max_df=max_df, max_features=config.TFIDF_MAX_FEATURES)
+
+
+def _fit(token_lists: list[list[str]]) -> TfidfVectorizer:
+    """Fit trên danh sách từ đã tiền xử lý; analyzer chỉ còn gom đồng nghĩa + ghép unigram/bigram."""
+    vectorizer = _make_vectorizer(config.TFIDF_MIN_DF, config.TFIDF_MAX_DF)
     try:
         vectorizer.fit(token_lists)
     except ValueError:
-        # Kho con qua nho (vd: moi co 1-2 tai lieu) thi nguong min_df/max_df loai het tu: tam bo cat tia
+        # Kho còn quá nhỏ (vd: mới có 1-2 tài liệu) thì ngưỡng min_df/max_df loại hết từ: tạm bỏ cắt tỉa
         log.warning("Kho van ban qua nho cho min_df=%s/max_df=%s, fit lai khong cat tia",
                     config.TFIDF_MIN_DF, config.TFIDF_MAX_DF)
-        vectorizer = make(1, 1.0)
+        vectorizer = _make_vectorizer(1, 1.0)
         vectorizer.fit(token_lists)
     return vectorizer
 
 
-def build_from_db(search_config_id: int | None) -> TfidfIndex:
-    """Lap chi muc lai tren toan bo chunk cua cac ban so hien hanh (tu dien va IDF phu thuoc ca kho)."""
+def _load_current_chunks(search_config_id: int | None) -> list[tuple]:
+    """(chunk_id, document_id, copy_id, chunk_text) của các bản số hiện hành, theo thứ tự bản số và chunk."""
     with pool.connection() as conn:
-        rows = conn.execute(
+        return conn.execute(
             """SELECT c.id::text, c.document_id::text, c.digital_copy_id::text, c.chunk_text
                FROM public.search_document_chunks c
                JOIN public.digital_copies dc ON dc.id = c.digital_copy_id AND dc.is_current = true
@@ -170,6 +195,11 @@ def build_from_db(search_config_id: int | None) -> TfidfIndex:
                ORDER BY c.digital_copy_id, c.chunk_index""",
             (search_config_id,),
         ).fetchall()
+
+
+def build_from_db(search_config_id: int | None) -> TfidfIndex:
+    """Lập chỉ mục lại trên toàn bộ chunk của các bản số hiện hành (từ điển và IDF phụ thuộc cả kho)."""
+    rows = _load_current_chunks(search_config_id)
     if not rows:
         return TfidfIndex.empty()
 
@@ -179,28 +209,33 @@ def build_from_db(search_config_id: int | None) -> TfidfIndex:
     chunk_copy: list[int] = []
     token_lists: list[list[str]] = []
     inverted: dict[str, set[int]] = defaultdict(set)
+    # copy_id -> (dữ liệu vị trí hoặc None, chunk_id -> vị trí chunk trong dữ liệu đó)
     loaded: dict[str, tuple[copy_store.CopyData | None, dict[str, int]]] = {}
 
     for chunk_id, document_id, copy_id, chunk_text in rows:
+        # Gặp bản số lần đầu: đăng ký và đưa toàn bộ term của nó vào inverted file
         if copy_id not in copy_index:
             copy_index[copy_id] = len(copies)
             copies.append({"copyId": copy_id, "documentId": document_id})
             data = copy_store.load(copy_id)
-            loaded[copy_id] = (data, {cid: i for i, cid in enumerate(data.chunk_ids)} if data else {})
+            chunk_positions = {cid: i for i, cid in enumerate(data.chunk_ids)} if data else {}
+            loaded[copy_id] = (data, chunk_positions)
             if data is not None:
                 for term in canonical_terms(data.terms):
                     inverted[term].add(copy_index[copy_id])
+
         data, chunk_positions = loaded[copy_id]
-        tokens = None
         if chunk_id in chunk_positions:
-            # Lay token tu positional index: khong phai tach tu lai
+            # Lấy token từ positional index: không phải tách từ lại
             i = chunk_positions[chunk_id]
-            tokens = [data.terms[t] for t in data.token_range(data.chunk_starts[i], data.chunk_ends[i])]
-        if tokens is None:
-            # Ban so chua co du lieu vi tri (vd: boc tach tren may khac): tien xu ly lai tu chunk_text
+            token_ids = data.token_range(data.chunk_starts[i], data.chunk_ends[i])
+            tokens = [data.terms[t] for t in token_ids]
+        else:
+            # Bản số chưa có dữ liệu vị trí (vd: bóc tách trên máy khác): tiền xử lý lại từ chunk_text
             tokens = preprocess(chunk_text)
             for term in canonical_terms(tokens):
                 inverted[term].add(copy_index[copy_id])
+
         chunk_ids.append(chunk_id)
         chunk_copy.append(copy_index[copy_id])
         token_lists.append(tokens)
@@ -208,12 +243,12 @@ def build_from_db(search_config_id: int | None) -> TfidfIndex:
     vectorizer = _fit(token_lists)
     matrix = vectorizer.transform(token_lists).tocsr()
     vocabulary = {term: int(col) for term, col in vectorizer.vocabulary_.items()}
-    return TfidfIndex(vocabulary, vectorizer.idf_, matrix, chunk_ids, chunk_copy, copies,
-                      {t: sorted(s) for t, s in inverted.items()}, _now())
+    inverted_lists = {term: sorted(copy_ids) for term, copy_ids in inverted.items()}
+    return TfidfIndex(vocabulary, vectorizer.idf_, matrix, chunk_ids, chunk_copy, copies, inverted_lists, _now())
 
 
 class IndexHolder:
-    """Giu mo hinh dang dung; rebuild tao doi tuong moi roi doi tham chieu nen request tim kiem khong bi chan."""
+    """Giữ mô hình đang dùng; rebuild tạo đối tượng mới rồi đổi tham chiếu nên request tìm kiếm không bị chặn."""
 
     def __init__(self):
         self._index = TfidfIndex.empty()

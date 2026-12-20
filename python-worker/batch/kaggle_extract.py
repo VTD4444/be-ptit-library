@@ -40,6 +40,33 @@ def parse_args():
     return parser.parse_args()
 
 
+def load_model(chunk_config: dict, device: str):
+    from sentence_transformers import SentenceTransformer
+
+    model = SentenceTransformer(chunk_config["embedding_model"], device=device)
+    if model.get_sentence_embedding_dimension() != chunk_config["embedding_dimensions"]:
+        raise SystemExit("Số chiều model embedding không khớp CSDL")
+    return model
+
+
+def encode_chunks(model, chunks, prefix: str, batch_size: int) -> list[str | None]:
+    """Embedding của từng đoạn, mã hoá base64 float32; None khi không sinh embedding."""
+    if model is None or not chunks:
+        return [None] * len(chunks)
+    vectors = model.encode([prefix + c.text for c in chunks],
+                           batch_size=batch_size, normalize_embeddings=True,
+                           show_progress_bar=False, convert_to_numpy=True).astype("float32")
+    return [base64.b64encode(v.tobytes()).decode("ascii") for v in vectors]
+
+
+def write_json_gz(target: Path, payload: dict) -> None:
+    # Ghi ra file tạm rồi đổi tên: file kết quả tồn tại nghĩa là đã xử lý trọn vẹn
+    temporary = target.with_suffix(".tmp")
+    with gzip.open(temporary, "wt", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+    temporary.replace(target)
+
+
 def main() -> None:
     args = parse_args()
     out = args.out.resolve()
@@ -47,9 +74,9 @@ def main() -> None:
     os.environ["DATA_DIR"] = str(out)
     sys.path.insert(0, str(WORKER))
 
-    from app import config, copy_store
+    from app import copy_store
     from app.chunker import chunk_words
-    from app.indexer import build_positional_index
+    from app.indexer import build_copy_data, build_positional_index, final_status
     from app.pdf_extract import extract
     from batch.common import bundle_name, check_pdf, chunk_id_for, copy_id_for, read_mapping, sha256
 
@@ -62,14 +89,9 @@ def main() -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     (out / "copies").mkdir(parents=True, exist_ok=True)
 
-    model = None
-    if not args.no_embedding:
-        from sentence_transformers import SentenceTransformer
+    model = None if args.no_embedding else load_model(chunk_config, args.device)
 
-        model = SentenceTransformer(chunk_config["embedding_model"], device=args.device)
-        if model.get_sentence_embedding_dimension() != chunk_config["embedding_dimensions"]:
-            raise SystemExit("Số chiều model embedding không khớp CSDL")
-
+    # report.csv ghi nối tiếp qua các lượt chạy
     report_path = out / "report.csv"
     new_report = not report_path.exists()
     report_file = report_path.open("a", newline="", encoding="utf-8-sig")
@@ -85,6 +107,7 @@ def main() -> None:
         entry = {"file": label, "document_id": document_id}
 
         def finish(result: str, note: str = "", **extra) -> None:
+            """Ghi một dòng report.csv và in tiến độ."""
             entry.update(result=result, note=note, seconds=round(time.perf_counter() - started, 1), **extra)
             report.writerow(entry)
             report_file.flush()
@@ -104,63 +127,46 @@ def main() -> None:
                 finish("SKIP", "Đã xử lý ở lượt trước", digital_copy_id=copy_id)
                 continue
 
+            # Bóc tách, tách từ, chia đoạn: giống indexer.run_indexing
             result = extract(str(pdf))
             terms, token_starts, token_ends = build_positional_index(result)
             chunks = chunk_words(result.words, result.headings,
                                  chunk_config["chunk_size"], chunk_config["overlap"])
             chunk_ids = [str(chunk_id_for(copy_id, c.index)) for c in chunks]
+            copy_store.save(build_copy_data(str(copy_id), document_id, result,
+                                            terms, token_starts, token_ends, chunks, chunk_ids))
 
-            copy_store.save(copy_store.CopyData(
-                copy_id=str(copy_id), document_id=document_id,
-                words=[w.text for w in result.words], pages=[w.page for w in result.words],
-                paragraphs=[w.paragraph for w in result.words], sentences=[w.sentence for w in result.words],
-                lines=[w.line for w in result.words], bboxes=[list(w.bbox) for w in result.words],
-                heading_starts=[h.start for h in result.headings],
-                heading_titles=[(h.chapter, h.section) for h in result.headings],
-                page_sizes=[list(s) for s in result.page_sizes], page_labels=result.page_labels,
-                terms=terms, token_starts=token_starts, token_ends=token_ends, chunk_ids=chunk_ids,
-                chunk_starts=[c.start for c in chunks], chunk_ends=[c.end for c in chunks],
-            ))
-
-            embeddings = [None] * len(chunks)
-            if model is not None and chunks:
-                vectors = model.encode([chunk_config["passage_prefix"] + c.text for c in chunks],
-                                       batch_size=args.batch_size, normalize_embeddings=True,
-                                       show_progress_bar=False, convert_to_numpy=True).astype("float32")
-                embeddings = [base64.b64encode(v.tobytes()).decode("ascii") for v in vectors]
-
-            # Cùng quy tắc trạng thái với indexer.run_indexing
-            low_quality = not chunks or result.quality < config.LOW_QUALITY_THRESHOLD
-            status = "LOW_QUALITY" if low_quality else "INDEXED"
-            if not chunks:
-                note = "Không trích xuất được văn bản (có thể là PDF scan, chưa hỗ trợ OCR)"
-            elif low_quality:
-                note = f"Chỉ {result.quality:.0%} số trang có văn bản trích xuất được"
-            elif model is None:
-                note = "Chưa sinh được embedding, tài liệu tạm thời chỉ tìm được bằng TF-IDF"
-            else:
-                note = None
+            embeddings = encode_chunks(model, chunks, chunk_config["passage_prefix"], args.batch_size)
+            status, note = final_status(result, chunks, embedding_failed=model is None)
 
             payload = {
                 "format": 1,
-                "document_id": document_id, "digital_copy_id": str(copy_id),
-                "file": label, "file_name": pdf.name, "file_hash": file_hash, "file_size": pdf.stat().st_size,
-                "page_count": result.page_count, "extraction_quality": result.quality,
-                "processing_status": status, "note": note,
+                "document_id": document_id,
+                "digital_copy_id": str(copy_id),
+                "file": label,
+                "file_name": pdf.name,
+                "file_hash": file_hash,
+                "file_size": pdf.stat().st_size,
+                "page_count": result.page_count,
+                "extraction_quality": result.quality,
+                "processing_status": status,
+                "note": note,
                 "search_config_id": chunk_config.get("search_config_id"),
                 "embedding_model": chunk_config["embedding_model"] if model is not None else None,
                 "chunks": [{
-                    "id": chunk_id, "index": c.index, "chapter": c.chapter, "section": c.section,
-                    "page_number": c.page_number, "page_end": c.page_end,
+                    "id": chunk_id,
+                    "index": c.index,
+                    "chapter": c.chapter,
+                    "section": c.section,
+                    "page_number": c.page_number,
+                    "page_end": c.page_end,
                     "printed_page_label": result.page_labels.get(c.page_number),
-                    "text": c.text, "token_count": c.token_count, "embedding": embedding,
+                    "text": c.text,
+                    "token_count": c.token_count,
+                    "embedding": embedding,
                 } for chunk_id, c, embedding in zip(chunk_ids, chunks, embeddings)],
             }
-            # Ghi ra file tạm rồi đổi tên: file kết quả tồn tại nghĩa là đã xử lý trọn vẹn
-            temporary = target.with_suffix(".tmp")
-            with gzip.open(temporary, "wt", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-            temporary.replace(target)
+            write_json_gz(target, payload)
             finish("OK" if status == "INDEXED" else "LOWQ", note or "", digital_copy_id=copy_id,
                    processing_status=status, pages=result.page_count, quality=round(result.quality, 3),
                    chunks=len(chunks))

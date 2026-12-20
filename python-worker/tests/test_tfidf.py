@@ -33,7 +33,7 @@ def tmp_copies(monkeypatch, tmp_path):
     return tmp_path
 
 
-# ---------------------------------------------------------------- Embedding va tim kiem lai
+# ---------------------------------------------------------------- Embedding và tìm kiếm lai
 
 class _StubIndex:
     def __init__(self, tfidf_hits):
@@ -141,12 +141,12 @@ def test_to_pgvector_format():
     assert embedder.to_pgvector([0.5, -0.25]) == "[0.500000,-0.250000]"
 
 
-# ---------------------------------------------------------------- Boc tach PDF
+# ---------------------------------------------------------------- Bóc tách PDF
 
 def test_clean_replaces_lookalike_u_horn():
     assert _clean("ngƣời") == "người"
     assert _clean("CHƢƠNG") == "CHƯƠNG"
-    # Dau rieng le sau ky tu sai van phai hop nhat thanh mot ky tu
+    # Dấu rời đứng sau ký tự sai vẫn phải hợp nhất thành một ký tự
     assert _clean("nhƣ̃ng") == "những"
 
 
@@ -174,7 +174,7 @@ def test_chapter_heading_rejects_sentences(line):
     assert not _is_chapter_heading(line)
 
 
-# ---------------------------------------------------------------- Tien xu ly
+# ---------------------------------------------------------------- Tiền xử lý
 
 def test_preprocess_vietnamese_segments_words_and_cleans():
     tokens = preprocess("Tuy nhiên, Học máy và Cơ sở dữ liệu năm 2024 rất quan trọng!")
@@ -183,7 +183,7 @@ def test_preprocess_vietnamese_segments_words_and_cleans():
     assert all(t == t.lower() for t in tokens)
     assert not any(ch.isdigit() for t in tokens for ch in t)
     assert not any(t in STOPWORDS for t in tokens)
-    assert any("_" in t for t in tokens)  # tu nhieu am tiet duoc giu lien nhau
+    assert any("_" in t for t in tokens)  # từ nhiều âm tiết được giữ liền nhau
 
 
 def test_tokens_point_back_to_original_words():
@@ -191,14 +191,14 @@ def test_tokens_point_back_to_original_words():
     tokens = tokenize_words(words)
 
     covered = {i for t in tokens for i in range(t.start, t.end + 1)}
-    assert {0, 1, 3, 4} <= covered  # "nơ-ron" -> am tiet "nơ", "ron" cung thuoc tu goc so 4
-    assert 2 not in covered  # tu dung "và"
-    assert 5 not in covered  # chu so
+    assert {0, 1, 3, 4} <= covered  # "nơ-ron" -> âm tiết "nơ", "ron" cùng thuộc từ gốc số 4
+    assert 2 not in covered  # từ dừng "và"
+    assert 5 not in covered  # chữ số
     assert all(0 <= t.start <= t.end < len(words) for t in tokens)
 
 
 def test_synonyms_replace_token_sequences_and_keep_origin(monkeypatch):
-    # "co so du lieu" sau tach tu la 2 token -> bien the 1 token "csdl" phai thay bang ca chuoi
+    # "cơ sở dữ liệu" sau tách từ là 2 token -> biến thể 1 token "csdl" phải thay bằng cả chuỗi
     monkeypatch.setattr(synonyms, "synonym_rules", lambda: [(("csdl",), ("cơ_sở", "dữ_liệu"))])
 
     assert synonyms.canonical_sequence(["csdl", "quan_hệ"]) == [
@@ -217,7 +217,7 @@ def test_synonym_file_is_tokenized_like_documents():
 # ---------------------------------------------------------------- TF-IDF (XLVB)
 
 def test_idf_and_sublinear_weight_match_document_example(no_pruning):
-    # Muc 1.6: |D| = 1000, "rabbit" xuat hien o 20 van ban, "said" o 900; trong d_1 moi tu xuat hien 8 lan
+    # Mục 1.6: |D| = 1000, "rabbit" xuất hiện ở 20 văn bản, "said" ở 900; trong d_1 mỗi từ xuất hiện 8 lần
     docs = [["rabbit"] * 8 + ["said"] * 8]
     docs += [["rabbit", "said"] for _ in range(19)]
     docs += [["said", "filler"] for _ in range(880)]
@@ -263,7 +263,7 @@ def test_search_chunks_ranks_by_cosine_and_filters_copies(no_pruning):
     assert {row for row, _ in index.search_chunks("xử lý ảnh bằng mạng nơ-ron", 10, {2})} <= {2}
 
     q = index.vectorize_query("mạng nơ-ron")
-    assert np.linalg.norm(q.toarray()) == pytest.approx(1.0)  # chuan hoa L2
+    assert np.linalg.norm(q.toarray()) == pytest.approx(1.0)  # chuẩn hoá L2
 
 
 # ---------------------------------------------------------------- Boolean (Lecture 8)
@@ -274,7 +274,7 @@ def test_parse_boolean_query_structure():
     assert isinstance(parsed.tree, And)
     assert isinstance(parsed.tree.left, Phrase)
     assert isinstance(parsed.tree.right, Not)
-    assert parsed.ranking_text == "xử lý ảnh"  # phan phu dinh khong dung de xep hang / highlight
+    assert parsed.ranking_text == "xử lý ảnh"  # phần phủ định không dùng để xếp hạng / highlight
 
 
 def test_plain_question_is_not_boolean():
@@ -284,7 +284,7 @@ def test_plain_question_is_not_boolean():
 
 
 def test_evaluate_and_or_not_on_inverted_file():
-    # Vi du Lecture 8: Term1: R1,R3; Term2: R1,R2; Term3: R2,R3,R4; Term4: R1..R4 (chi so 0..3)
+    # Ví dụ Lecture 8: Term1: R1,R3; Term2: R1,R2; Term3: R2,R3,R4; Term4: R1..R4 (chỉ số 0..3)
     inverted = {"t1": [0, 2], "t2": [0, 1], "t3": [1, 2, 3], "t4": [0, 1, 2, 3]}
     copies = [{"copyId": f"c{i}", "documentId": f"d{i}"} for i in range(4)]
     index = TfidfIndex({}, np.zeros(0), sparse.csr_matrix((0, 0)), [], [], copies, inverted, "now")
@@ -305,7 +305,7 @@ def test_phrase_requires_adjacent_tokens(tmp_copies):
     assert _evaluate(Phrase(["xử_lý", "ảnh"]), index, {0, 1}) == {0}
 
 
-# ---------------------------------------------------------------- Chunk goi nhau & dinh vi
+# ---------------------------------------------------------------- Chunk gối nhau & định vị
 
 def _copy(copy_id, terms, words=None, pages=None, lines=None, sentences=None, chunks=()):
     n = len(words) if words else len(terms)
@@ -331,12 +331,12 @@ def test_overlapping_chunks_are_unified_into_one_passage(tmp_copies):
     passages = sorted(_unify(index, [(0, 0.4), (1, 0.7), (2, 0.2)]), key=lambda p: p.word_start)
 
     assert [(p.word_start, p.word_end, p.chunk_ids) for p in passages] == [(0, 18, ["a", "b"]), (20, 30, ["c"])]
-    assert passages[0].score == 0.7  # diem doan = max diem cac chunk
+    assert passages[0].score == 0.7  # điểm đoạn = max điểm các chunk
     assert (passages[0].chapter, passages[0].section) == ("Chương 1", "1.1 Mở đầu")
 
 
 def test_locations_merge_adjacent_words_and_split_by_page():
-    # "mạng nơ ron" lien ke tren cung dong (trang 1), lap lai o cuoi trang 1 tran sang trang 2
+    # "mạng nơ ron" liền kề trên cùng dòng (trang 1), lặp lại ở cuối trang 1 tràn sang trang 2
     words = ["mạng", "nơ-ron", "khác", "mạng", "nơ-ron"]
     data = _copy("c0", terms=["mạng", "nơ_ron", "khác", "mạng", "nơ_ron"], words=words,
                  pages=[1, 1, 1, 1, 2], lines=[1, 1, 2, 3, 4])
@@ -347,12 +347,12 @@ def test_locations_merge_adjacent_words_and_split_by_page():
     locations = _locations(data, spans, limit=10)
     assert [(l.page, l.word_start, l.word_end, l.text) for l in locations] == [
         (1, 0, 1, "mạng nơ-ron"), (1, 3, 3, "mạng"), (2, 4, 4, "nơ-ron")]
-    assert locations[0].rects == [[0.0, 10.0, 2.0, 20.0]]  # 2 tu cung dong gop thanh 1 hinh chu nhat
+    assert locations[0].rects == [[0.0, 10.0, 2.0, 20.0]]  # 2 từ cùng dòng gộp thành 1 hình chữ nhật
     assert locations[0].printed_page_label == "i"
 
 
 def test_adjacent_matches_are_not_merged_across_sentences():
-    # Tieu de "... tich chap" ket thuc cau, cau sau bat dau bang "Mang": hai vung highlight rieng
+    # Tiêu đề "... tích chập" kết thúc câu, câu sau bắt đầu bằng "Mạng": hai vùng highlight riêng
     data = _copy("c0", terms=["tích", "chập", "mạng"], sentences=[1, 1, 2])
     assert _find_spans(data, 0, 3, [["tích"], ["chập"], ["mạng"]]) == [(0, 1), (2, 2)]
 
@@ -360,7 +360,7 @@ def test_adjacent_matches_are_not_merged_across_sentences():
 def test_locate_through_synonym(monkeypatch):
     monkeypatch.setattr(synonyms, "synonym_rules", lambda: [(("database",), ("cơ_sở", "dữ_liệu"))])
     data = _copy("c0", terms=["database", "quan_hệ"])
-    # Truy van "co so du lieu" khop tu goc "database" trong van ban
+    # Truy vấn "cơ sở dữ liệu" khớp từ gốc "database" trong văn bản
     assert _find_spans(data, 0, 2, [["cơ_sở", "dữ_liệu"]]) == [(0, 0)]
 
 

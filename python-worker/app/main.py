@@ -22,7 +22,7 @@ from app.tfidf_index import holder
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
 log = logging.getLogger("python-worker")
 
-# Boc tach + lap chi muc TF-IDF xu ly tuan tu tung job (rebuild dung toan bo kho)
+# Bóc tách + lập chỉ mục TF-IDF xử lý tuần tự từng job (rebuild dùng toàn bộ kho)
 index_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="indexer")
 
 # Bo dem ngan han ket qua tim kiem theo phien ban chi muc de phuc vu nhanh truy van trung lap gio cao diem
@@ -61,7 +61,7 @@ app.include_router(recommendation_router)
 
 
 class CamelModel(BaseModel):
-    # Spring/Jackson gui va nhan JSON dang camelCase
+    # Spring/Jackson gửi và nhận JSON dạng camelCase
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
@@ -74,16 +74,16 @@ class PdfIndexRequest(CamelModel):
 
 
 class SearchRequest(CamelModel):
-    # Cau hoi / doan van, hoac truy van Boolean: AND, OR, NOT, "cum tu", ( )
+    # Câu hỏi / đoạn văn, hoặc truy vấn Boolean: AND, OR, NOT, "cụm từ", ( )
     query: str = Field(min_length=1, max_length=20000)
     limit: int = Field(default=10, ge=1, le=200)
-    # true: moi tai lieu chi lay doan khop nhat (tim kiem chung); false: moi doan khop (vi tri trong 1 tai lieu)
+    # true: mỗi tài liệu chỉ lấy đoạn khớp nhất (tìm kiếm chung); false: mọi đoạn khớp (vị trí trong 1 tài liệu)
     best_per_document: bool = True
-    # Gioi han trong cac tai lieu nay (bo loc ngon ngu/dang tai lieu/nganh hoc da tinh o Spring)
+    # Giới hạn trong các tài liệu này (bộ lọc ngôn ngữ/dạng tài liệu/ngành học đã tính ở Spring)
     document_ids: list[UUID] | None = None
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)
     max_locations: int = Field(default=20, ge=0, le=200)
-    # Bo trong thi dung SEARCH_MODE cua worker
+    # Bỏ trống thì dùng SEARCH_MODE của worker
     search_mode: Literal["tfidf", "vector", "hybrid"] | None = None
 
 
@@ -118,7 +118,7 @@ class PassageDto(CamelModel):
 
 class SearchResponse(CamelModel):
     boolean_query: bool
-    # Che do thuc su da dung: co the khac yeu cau (Boolean, hoac vector loi thi hybrid chi con TF-IDF)
+    # Chế độ thực sự đã dùng: có thể khác yêu cầu (Boolean, hoặc vector lỗi thì hybrid chỉ còn TF-IDF)
     search_mode: str
     passages: list[PassageDto]
     indexed_chunks: int
@@ -132,6 +132,7 @@ def health():
 
 @app.post("/api/extract-index", status_code=202)
 def extract_index(req: PdfIndexRequest):
+    """Nhận job bóc tách + lập chỉ mục một bản số; chạy nền, kết quả ghi vào background_jobs."""
     index_executor.submit(indexer.run_indexing, indexer.IndexRequest(
         background_job_id=req.background_job_id,
         digital_copy_id=req.digital_copy_id,
@@ -197,7 +198,7 @@ def search(req: SearchRequest) -> SearchResponse:
 
 @app.post("/api/index/rebuild", status_code=202)
 def rebuild_index():
-    """Lap chi muc lai thu cong (vd: sau khi xoa tai lieu, sua tu dien dong nghia, doi cau hinh tim kiem)."""
+    """Lập chỉ mục lại thủ công (vd: sau khi xoá tài liệu, sửa từ điển đồng nghĩa, đổi cấu hình tìm kiếm)."""
     def run():
         try:
             holder.rebuild(indexer.active_search_config_id())
@@ -220,7 +221,7 @@ def embeddings_status():
 
 @app.post("/api/embeddings/backfill", status_code=202)
 def backfill_embeddings(force: bool = False):
-    """Sinh embedding cho chunk da co ma khong phai upload lai PDF. force=true: sinh lai het (sau khi doi model)."""
+    """Sinh embedding cho chunk đã có mà không phải upload lại PDF. force=true: sinh lại hết (sau khi đổi model)."""
     def run():
         try:
             embedder.embed_pending(force=force)

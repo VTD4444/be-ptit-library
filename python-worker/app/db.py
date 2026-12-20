@@ -2,10 +2,11 @@ from psycopg_pool import ConnectionPool
 
 from app import config
 
-# prepare_threshold=None: tranh loi prepared statement khi di qua pgbouncer/Supabase pooler.
-# check: kiem tra ket noi truoc khi giao ra - pooler/DB co the da cat ket noi nhan roi (restart, idle timeout),
-#        neu khong job dau tien sau do se nhan ket noi chet va that bai.
-# max_idle: chu dong dong ket noi nhan roi qua lau truoc khi phia server cat.
+# prepare_threshold=None: tránh lỗi prepared statement khi đi qua pgbouncer/Supabase pooler.
+# check:    kiểm tra kết nối trước khi giao ra. Pooler/DB có thể đã cắt kết nối nhàn rỗi (restart, idle timeout);
+#           nếu không kiểm tra, job đầu tiên sau đó sẽ nhận kết nối chết và thất bại.
+# max_idle: chủ động đóng kết nối nhàn rỗi quá lâu trước khi phía server cắt.
+# open=False: mở pool trong lifespan của FastAPI.
 pool = ConnectionPool(
     config.DATABASE_URL,
     min_size=config.DB_POOL_MIN_SIZE,

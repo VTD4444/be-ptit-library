@@ -13,12 +13,12 @@ DIM = 3
 
 
 def _send(vector) -> bytes:
-    # Dinh dang nhi phan cua pgvector: int16 so chieu, int16 du phong, float32 big-endian
+    # Định dạng nhị phân của pgvector: int16 số chiều, int16 dự phòng, float32 big-endian
     return struct.pack(">hh", len(vector), 0) + struct.pack(f">{len(vector)}f", *vector)
 
 
 class _FakeDb:
-    """current: [(chunk_id, copy_id)] dang tim duoc; vectors: chunk_id -> vector tren DB."""
+    """current: [(chunk_id, copy_id)] đang tìm được; vectors: chunk_id -> vector trên DB."""
 
     def __init__(self, current, vectors):
         self.current = current
@@ -85,7 +85,7 @@ def test_sync_fetches_only_new_chunks_and_drops_removed(store):
     assert sorted(db.fetched) == ["a", "b"]
 
     db.fetched.clear()
-    db.current = [("b", "c1"), ("d", "c3")]  # a bi xoa, d moi
+    db.current = [("b", "c1"), ("d", "c3")]  # a bị xoá, d mới
     db.vectors["d"] = _unit(0, 0, 1)
     vector_store.sync()
 
@@ -99,7 +99,7 @@ def test_restart_reuses_disk_cache(store, monkeypatch):
     vector_store.sync()
     assert (config.DATA_DIR / "vectors" / vector_store.CACHE_FILE).exists()
 
-    monkeypatch.setattr(vector_store, "_store", None)  # gia lap khoi dong lai
+    monkeypatch.setattr(vector_store, "_store", None)  # giả lập khởi động lại
     db.fetched.clear()
     vector_store.sync()
 

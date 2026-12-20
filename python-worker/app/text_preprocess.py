@@ -1,11 +1,13 @@
 """
-Tien xu ly van ban (XLVB muc 1.3, Lecture 8 "Text Preprocessing Pipeline"), dieu chinh cho tieng Viet:
-- Tach tu bang pyvi: tieng Viet viet cach theo am tiet, mot tu thuong gom nhieu am tiet ("hoc may" -> "hoc_may").
-- Moi token giu lai khoang tu goc [start, end] trong dong tu cua tai lieu de dinh vi chinh xac (positional index).
-- Chuan hoa dang tu (stemming/lemma) chi cho tu tieng Anh xen lan; tieng Viet khong bien hinh.
-- Dong nghia (synonym reduction) ap dung o buoc sinh dac trung (canonical) de sua tu dien dong nghia
-  chi can lap chi muc lai, khong phai boc tach lai PDF.
-Dung CHUNG cho ca luc lap chi muc lan luc xu ly truy van.
+Tiền xử lý văn bản (XLVB mục 1.3, Lecture 8 "Text Preprocessing Pipeline"), điều chỉnh cho tiếng Việt.
+
+- Tách từ bằng pyvi: tiếng Việt viết cách theo âm tiết, một từ thường gồm nhiều âm tiết ("học máy" -> "học_máy").
+- Mỗi token giữ khoảng từ gốc [start, end] trong dòng từ của tài liệu để định vị chính xác (positional index).
+- Chuẩn hoá dạng từ (lemma) chỉ cho từ tiếng Anh xen lẫn; tiếng Việt không biến hình.
+- Đồng nghĩa được gom ở bước sinh đặc trưng (ngrams), nên sửa từ điển đồng nghĩa chỉ cần lập chỉ mục lại,
+  không phải bóc tách lại PDF.
+
+Dùng CHUNG cho cả lúc lập chỉ mục lẫn lúc xử lý truy vấn.
 """
 import re
 import unicodedata
@@ -18,6 +20,7 @@ from pyvi import ViTokenizer
 from app.stopwords import STOPWORDS
 from app.synonyms import canonical_terms
 
+# Một âm tiết = dãy chữ cái liên tiếp (bỏ chữ số, dấu câu, ký tự đặc biệt)
 LETTERS_RE = re.compile(r"[^\W\d_]+")
 ASCII_RE = re.compile(r"^[a-z]+$")
 
@@ -25,62 +28,78 @@ ASCII_RE = re.compile(r"^[a-z]+$")
 @dataclass(frozen=True)
 class Token:
     term: str
-    start: int  # chi so tu goc dau tien (bao gom)
-    end: int  # chi so tu goc cuoi cung (bao gom)
+    start: int  # chỉ số từ gốc đầu tiên (bao gồm)
+    end: int  # chỉ số từ gốc cuối cùng (bao gồm)
 
 
 @lru_cache(maxsize=100_000)
 def _lemmatize(syllable: str) -> str:
-    # Chuan hoa dang tu: chi cho tu tieng Anh (vd: "networks" -> "network")
+    """Chuẩn hoá dạng từ, chỉ cho từ tiếng Anh (vd: "networks" -> "network")."""
     if ASCII_RE.match(syllable):
         return simplemma.lemmatize(syllable, lang="en").lower()
     return syllable
 
 
-def tokenize_words(words: list[str]) -> list[Token]:
+def _split_syllables(words: list[str]) -> tuple[list[str], list[int]]:
     """
-    Danh sach tu goc (nhu trong van ban, con dau cau) -> token da tien xu ly kem vi tri tu goc.
-    Nen goi theo tung cau de pyvi co ngu canh.
+    Tách các từ gốc thành âm tiết chỉ gồm chữ cái ("nơ-ron" -> "nơ", "ron").
+    Trả về (danh sách âm tiết, chỉ số từ gốc chứa từng âm tiết).
     """
     syllables: list[str] = []
     owners: list[int] = []
-    for i, word in enumerate(words):
-        # Bo chu so, dau cau, ky tu dac biet - chi giu am tiet gom chu cai ("no-ron" -> "no", "ron")
+    for word_index, word in enumerate(words):
         for syllable in LETTERS_RE.findall(unicodedata.normalize("NFC", word)):
             syllables.append(syllable)
-            owners.append(i)
+            owners.append(word_index)
+    return syllables, owners
+
+
+def _group_sizes(syllables: list[str]) -> list[int]:
+    """Số âm tiết của từng từ do pyvi gom lại. pyvi tách lệch thì coi mỗi âm tiết là một từ."""
+    groups = ViTokenizer.tokenize(" ".join(syllables)).split()
+    sizes = [len(group.split("_")) for group in groups]
+    if sum(sizes) != len(syllables):
+        sizes = [1] * len(syllables)
+    return sizes
+
+
+def tokenize_words(words: list[str]) -> list[Token]:
+    """
+    Danh sách từ gốc (như trong văn bản, còn dấu câu) -> token đã tiền xử lý kèm vị trí từ gốc.
+    Nên gọi theo từng câu để pyvi có ngữ cảnh.
+    """
+    syllables, owners = _split_syllables(words)
     if not syllables:
         return []
 
-    # pyvi chi dung de quyet dinh gom bao nhieu am tiet thanh mot tu
-    groups = ViTokenizer.tokenize(" ".join(syllables)).split()
-    sizes = [len(g.split("_")) for g in groups]
-    if sum(sizes) != len(syllables):
-        sizes = [1] * len(syllables)
-
     tokens: list[Token] = []
-    k = 0
-    for size in sizes:
-        parts = [s.lower() for s in syllables[k:k + size]]  # chu thuong
-        start, end = owners[k], owners[k + size - 1]
-        k += size
-        term = "_".join(parts)
-        if term in STOPWORDS:  # bo tu dung
+    first = 0  # vị trí âm tiết đầu của từ đang xét
+    for size in _group_sizes(syllables):
+        last = first + size - 1
+        parts = [syllable.lower() for syllable in syllables[first:last + 1]]
+        start, end = owners[first], owners[last]
+        first = last + 1
+
+        # Bỏ từ dừng (so trên dạng chữ thường, trước khi lemma)
+        if "_".join(parts) in STOPWORDS:
             continue
-        tokens.append(Token("_".join(_lemmatize(p) for p in parts), start, end))
+        term = "_".join(_lemmatize(part) for part in parts)
+        tokens.append(Token(term, start, end))
     return tokens
 
 
 def preprocess(text: str) -> list[str]:
-    """Van ban -> danh sach tu goc (chua ap dung dong nghia)."""
-    return [t.term for t in tokenize_words(text.split())]
+    """Văn bản -> danh sách từ gốc (chưa áp dụng đồng nghĩa)."""
+    return [token.term for token in tokenize_words(text.split())]
 
 
 def ngrams(tokens: list[str]) -> list[str]:
-    """Tu goc -> dac trung unigram + bigram sau khi gom dong nghia ve tu dai dien."""
+    """Từ gốc -> đặc trưng unigram + bigram, sau khi gom đồng nghĩa về từ đại diện."""
     terms = canonical_terms(tokens)
-    return terms + [f"{a} {b}" for a, b in zip(terms, terms[1:])]
+    bigrams = [f"{left} {right}" for left, right in zip(terms, terms[1:])]
+    return terms + bigrams
 
 
 def analyze(text: str) -> list[str]:
+    """Văn bản -> đặc trưng TF-IDF (dùng cho cả văn bản lẫn truy vấn)."""
     return ngrams(preprocess(text))

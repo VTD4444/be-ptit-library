@@ -1,22 +1,22 @@
 """
-Kho embedding trong RAM cho tim kiem vector (che do vector / hybrid).
+Kho embedding trong RAM cho tìm kiếm vector (chế độ vector / hybrid).
 
-Vi sao khong dung ORDER BY embedding <=> q tren DB: bang search_document_chunks khong co chi muc vector. Chi muc HNSW
-cho ~51k chunk x 768 chieu ton ~150-200 MB, vuot goi free 500 MB cua Supabase (DB da ~413 MB), nen moi lan tim
-Postgres phai quet ca bang: 30-35 s, qua thoi gian cho 30 s cua frontend. Worker giu toan bo vector (da chuan hoa L2)
-trong RAM va tinh cosine bang mot phep nhan ma tran (vai chuc ms).
+Vì sao không dùng ORDER BY embedding <=> q trên DB: bảng search_document_chunks không có chỉ mục vector. Chỉ mục HNSW
+cho ~51k chunk x 768 chiều tốn ~150-200 MB, vượt gói free 500 MB của Supabase (DB đã ~413 MB), nên mỗi lần tìm
+Postgres phải quét cả bảng: 30-35 s, quá thời gian chờ 30 s của frontend. Worker giữ toàn bộ vector (đã chuẩn hoá L2)
+trong RAM và tính cosine bằng một phép nhân ma trận (vài chục ms).
 
-Nguon su that van la cot embedding tren DB. Ban sao trong RAM duoc luu dem ra DATA_DIR/vectors de khoi dong lai
-khong phai tai lai ca kho (~50 s), chi tai phan chenh lech:
-  - khoi dong:             nap file dem roi sync() voi DB
-  - sinh embedding moi:    embedder.embed_pending goi put() voi vector vua tinh
-  - /api/index/rebuild:    sync() (vd sau khi xoa tai lieu, nap lo bang batch.import_results)
+Nguồn sự thật vẫn là cột embedding trên DB. Bản sao trong RAM được lưu đệm ra DATA_DIR/vectors để khởi động lại
+không phải tải lại cả kho (~50 s), chỉ tải phần chênh lệch:
+  - khởi động:             nạp file đệm rồi sync() với DB
+  - sinh embedding mới:    embedder.embed_pending gọi put() với vector vừa tính
+  - /api/index/rebuild:    sync() (vd sau khi xoá tài liệu, nạp lô bằng batch.import_results)
 
-LUU Y (xem README muc "Tim kiem vector trong RAM"):
-  - RAM tang tuyen tinh theo so chunk: N x 768 x 4 byte (51k chunk ~ 157 MB). Toi ~500k chunk nen chuyen sang
-    chi muc ANN (HNSW tren DB khi co dung luong, hoac faiss/hnswlib trong worker).
-  - Chi mot tien trinh worker: chay nhieu worker thi moi tien trinh giu mot ban sao.
-  - Ghi embedding vao DB bang cong cu ngoai worker thi phai goi /api/index/rebuild de RAM cap nhat.
+LƯU Ý (xem README mục "Tìm kiếm vector trong RAM"):
+  - RAM tăng tuyến tính theo số chunk: N x 768 x 4 byte (51k chunk ~ 157 MB). Tới ~500k chunk nên chuyển sang
+    chỉ mục ANN (HNSW trên DB khi có dung lượng, hoặc faiss/hnswlib trong worker).
+  - Chỉ một tiến trình worker: chạy nhiều worker thì mỗi tiến trình giữ một bản sao.
+  - Ghi embedding vào DB bằng công cụ ngoài worker thì phải gọi /api/index/rebuild để RAM cập nhật.
 """
 import logging
 import threading
@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 CACHE_FILE = "embeddings.npz"
 FETCH_BATCH = 2000
 
-# Chunk dang tim duoc: ban so hien hanh cua tai lieu chua xoa (giong dieu kien truoc day trong cau SQL)
+# Chunk đang tìm được: bản số hiện hành của tài liệu chưa xoá
 _CURRENT_SQL = """SELECT c.id::text, c.digital_copy_id::text
                   FROM public.search_document_chunks c
                   JOIN public.digital_copies dc ON dc.id = c.digital_copy_id AND dc.is_current = true
@@ -42,17 +42,18 @@ _CURRENT_SQL = """SELECT c.id::text, c.digital_copy_id::text
 
 
 class VectorStoreNotReady(RuntimeError):
-    """Chua nap xong kho vector (lan dau tai tu DB mat ~1 phut): hybrid tam dung TF-IDF."""
+    """Chưa nạp xong kho vector (lần đầu tải từ DB mất ~1 phút): hybrid tạm dùng TF-IDF."""
 
 
 class _Store:
-    """Bat bien: cap nhat bang cach tao doi tuong moi roi doi tham chieu, nen luong tim kiem khong can khoa."""
+    """Bất biến: cập nhật bằng cách tạo đối tượng mới rồi đổi tham chiếu, nên luồng tìm kiếm không cần khoá."""
 
     def __init__(self, ids: list[str], copies: list[str], matrix: np.ndarray):
-        self.ids = ids
-        self.copies = copies
-        self.matrix = matrix
+        self.ids = ids  # hàng -> chunk_id
+        self.copies = copies  # hàng -> copy_id
+        self.matrix = matrix  # hàng -> vector đã chuẩn hoá L2
         self.row_of = {chunk_id: row for row, chunk_id in enumerate(ids)}
+        # Mã số nguyên cho từng bản số, để lọc theo bản số bằng np.isin cho nhanh
         names = sorted(set(copies))
         self.copy_code = {name: code for code, name in enumerate(names)}
         self.copy_codes = np.fromiter((self.copy_code[c] for c in copies), dtype=np.int32, count=len(copies))
@@ -65,17 +66,14 @@ class _Store:
         return len(self.ids)
 
 
-_store: _Store | None = None
+_store: _Store | None = None  # None = chưa nạp xong
 _lock = threading.Lock()
 
 
+# ---------------------------------------------------------------- File đệm
+
 def _cache_path() -> Path:
     return config.DATA_DIR / "vectors" / CACHE_FILE
-
-
-def _decode(raw: bytes) -> np.ndarray:
-    # Dinh dang nhi phan cua pgvector (vector_send): int16 so chieu, int16 du phong, roi float32 big-endian
-    return np.frombuffer(raw, dtype=">f4", offset=4).astype(np.float32)
 
 
 def _load_cache() -> _Store:
@@ -84,11 +82,13 @@ def _load_cache() -> _Store:
         return _Store.empty()
     try:
         with np.load(path, allow_pickle=False) as data:
-            if str(data["model"]) != config.EMBEDDING_MODEL or data["matrix"].shape[1] != config.EMBEDDING_DIMENSIONS:
+            same_model = str(data["model"]) == config.EMBEDDING_MODEL
+            same_dimensions = data["matrix"].shape[1] == config.EMBEDDING_DIMENSIONS
+            if not same_model or not same_dimensions:
                 log.info("File dem vector thuoc model khac, bo qua")
                 return _Store.empty()
             return _Store(data["ids"].tolist(), data["copies"].tolist(), data["matrix"].astype(np.float32))
-    except Exception:  # noqa: BLE001 - file dem hong thi tai lai tu DB
+    except Exception:  # noqa: BLE001 - file đệm hỏng thì tải lại từ DB
         log.exception("Khong doc duoc file dem vector %s, tai lai tu DB", path)
         return _Store.empty()
 
@@ -97,13 +97,21 @@ def _save_cache(store: _Store) -> None:
     path = _cache_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".tmp.npz")
-    # float16 tren dia cho nhe (~1/2); sai so ~1e-3 khong doi thu hang dang ke
+    # float16 trên đĩa cho nhẹ (~1/2); sai số ~1e-3 không đổi thứ hạng đáng kể
     np.savez(tmp, ids=np.array(store.ids), copies=np.array(store.copies),
              matrix=store.matrix.astype(np.float16), model=np.array(config.EMBEDDING_MODEL))
     tmp.replace(path)
 
 
+# ---------------------------------------------------------------- Đồng bộ với DB
+
+def _decode(raw: bytes) -> np.ndarray:
+    # Định dạng nhị phân của pgvector (vector_send): int16 số chiều, int16 dự phòng, rồi float32 big-endian
+    return np.frombuffer(raw, dtype=">f4", offset=4).astype(np.float32)
+
+
 def _fetch(chunk_ids: list[str]) -> dict[str, np.ndarray]:
+    """Tải vector của các chunk từ DB, theo từng lô FETCH_BATCH."""
     vectors: dict[str, np.ndarray] = {}
     for start in range(0, len(chunk_ids), FETCH_BATCH):
         batch = chunk_ids[start:start + FETCH_BATCH]
@@ -118,7 +126,7 @@ def _fetch(chunk_ids: list[str]) -> dict[str, np.ndarray]:
 
 
 def sync() -> None:
-    """Dong bo voi DB: bo chunk khong con tim duoc, tai vector cua chunk moi. Vector da co thi giu nguyen."""
+    """Đồng bộ với DB: bỏ chunk không còn tìm được, tải vector của chunk mới. Vector đã có thì giữ nguyên."""
     global _store
     with _lock:
         started = time.perf_counter()
@@ -128,16 +136,18 @@ def sync() -> None:
         missing = [chunk_id for chunk_id, _ in wanted if chunk_id not in current.row_of]
         fetched = _fetch(missing) if missing else {}
 
+        # Danh sách chunk mới; old_rows[i] = hàng cũ của chunk i, -1 nếu là chunk vừa tải
         ids, copies, rows, new_vectors = [], [], [], []
         for chunk_id, copy_id in wanted:
             row = current.row_of.get(chunk_id)
             if row is None and chunk_id not in fetched:
-                continue  # embedding vua bi xoa giua hai cau truy van
+                continue  # embedding vừa bị xoá giữa hai câu truy vấn
             ids.append(chunk_id)
             copies.append(copy_id)
             rows.append(row if row is not None else -1)
             if row is None:
                 new_vectors.append(fetched[chunk_id])
+
         matrix = np.empty((len(ids), config.EMBEDDING_DIMENSIONS), dtype=np.float32)
         old_rows = np.array(rows, dtype=np.int64)
         kept = old_rows >= 0
@@ -156,7 +166,7 @@ def sync() -> None:
 
 
 def load() -> None:
-    """Goi luc khoi dong o luong rieng; loi thi hybrid tam dung TF-IDF cho toi lan sync sau."""
+    """Gọi lúc khởi động ở luồng riêng; lỗi thì hybrid tạm dùng TF-IDF cho tới lần sync sau."""
     try:
         sync()
     except Exception:  # noqa: BLE001
@@ -164,29 +174,35 @@ def load() -> None:
 
 
 def put(items: list[tuple[str, str, np.ndarray]]) -> None:
-    """Cap nhat vector vua sinh (chunk_id, copy_id, vector da chuan hoa) ma khong tai lai tu DB."""
+    """Cập nhật vector vừa sinh (chunk_id, copy_id, vector đã chuẩn hoá) mà không tải lại từ DB."""
     global _store
     if not items:
         return
     with _lock:
         if _store is None:
-            return  # chua nap xong: lan sync dau se tai ca cac vector nay tu DB
+            return  # chưa nạp xong: lần sync đầu sẽ tải cả các vector này từ DB
+
         ids, copies = list(_store.ids), list(_store.copies)
         matrix = _store.matrix.copy()
         appended = []
         for chunk_id, copy_id, vector in items:
             row = _store.row_of.get(chunk_id)
             if row is None:
+                # Chunk mới: thêm vào cuối
                 ids.append(chunk_id)
                 copies.append(copy_id)
                 appended.append(np.asarray(vector, dtype=np.float32))
             else:
+                # Chunk đã có: ghi đè vector
                 matrix[row] = vector
         if appended:
             matrix = np.vstack([matrix, np.vstack(appended)])
+
         _store = _Store(ids, copies, matrix)
         _save_cache(_store)
 
+
+# ---------------------------------------------------------------- Tìm kiếm
 
 def is_ready() -> bool:
     return _store is not None
@@ -197,19 +213,22 @@ def size() -> int:
 
 
 def search(query_vector: np.ndarray, top_k: int, copy_ids: list[str] | None = None) -> list[tuple[str, float]]:
-    """Tra ve (chunk_id, cosine) giam dan. copy_ids: chi tim trong cac ban so nay."""
+    """Trả về (chunk_id, cosine) giảm dần. copy_ids: chỉ tìm trong các bản số này."""
     store = _store
     if store is None:
         raise VectorStoreNotReady("Kho vector chua nap xong")
     if not len(store):
         return []
+
     scores = store.matrix @ np.asarray(query_vector, dtype=np.float32)
     if copy_ids is not None:
         codes = [store.copy_code[c] for c in copy_ids if c in store.copy_code]
         if not codes:
             return []
+        # Chunk ngoài các bản số được chọn nhận -inf để không lọt vào top-k
         scores = np.where(np.isin(store.copy_codes, codes), scores, -np.inf)
+
     k = min(top_k, len(scores))
     top = np.argpartition(-scores, k - 1)[:k]
     top = top[np.argsort(-scores[top])]
-    return [(store.ids[i], float(scores[i])) for i in top if np.isfinite(scores[i])]
+    return [(store.ids[row], float(scores[row])) for row in top if np.isfinite(scores[row])]

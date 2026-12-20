@@ -1,6 +1,8 @@
 """
-Sinh embedding cho chunk (luu cot embedding tren DB) va tim chunk gan nghia trong kho vector o RAM (app.vector_store).
-Model chi nap mot lan; thu vien nang duoc import khi can de chay TF-IDF khong phu thuoc PyTorch.
+Sinh embedding cho chunk (lưu cột embedding trên DB) và tìm chunk gần nghĩa trong kho vector ở RAM (app.vector_store).
+
+Model chỉ nạp một lần; thư viện nặng (sentence_transformers) được import khi cần, để chạy TF-IDF không phụ thuộc
+PyTorch.
 """
 from collections import OrderedDict
 import logging
@@ -16,8 +18,10 @@ from app.db import pool
 
 log = logging.getLogger(__name__)
 
+# Ghi DB lỗi mạng thì thử lại tối đa WRITE_ATTEMPTS lần, chờ WRITE_RETRY_SECONDS x số lần thử
 WRITE_ATTEMPTS = 4
 WRITE_RETRY_SECONDS = 5
+# Cứ mỗi PROGRESS_LOG_BATCHES lô thì ghi log tiến độ một lần
 PROGRESS_LOG_BATCHES = 5
 
 _model = None
@@ -27,7 +31,7 @@ _query_cache_lock = threading.Lock()
 
 
 class EmbedderNotReady(RuntimeError):
-    """Model chua nap xong: tim kiem khong duoc cho vi Spring se het thoi gian truoc."""
+    """Model chưa nạp xong: tìm kiếm không được chờ vì Spring sẽ hết thời gian trước."""
 
 
 def is_ready() -> bool:
@@ -35,6 +39,7 @@ def is_ready() -> bool:
 
 
 def load_model():
+    """Nạp model (một lần, an toàn đa luồng) và kiểm tra số chiều khớp cấu hình."""
     global _model
     with _load_lock:
         if _model is None:
@@ -53,22 +58,23 @@ def load_model():
 def preload() -> None:
     try:
         load_model()
-    except Exception:  # noqa: BLE001 - TF-IDF van phai chay duoc khi khong nap duoc model
+    except Exception:  # noqa: BLE001 - TF-IDF vẫn phải chạy được khi không nạp được model
         log.exception("Khong nap duoc model embedding, tim kiem vector tam thoi khong dung duoc")
 
 
 def to_pgvector(vector) -> str:
+    """Vector -> chuỗi dạng '[0.123456,...]' mà Postgres ép được sang kiểu vector."""
     return "[" + ",".join(f"{float(x):.6f}" for x in vector) + "]"
 
 
 def _encode(model, texts: list[str], prefix: str) -> np.ndarray:
-    # Chuan hoa L2 de tich vo huong chinh la cosine
+    # Chuẩn hoá L2 để tích vô hướng chính là cosine
     return model.encode([prefix + t for t in texts], batch_size=config.EMBEDDING_BATCH_SIZE,
                         normalize_embeddings=True, show_progress_bar=False)
 
 
 def _write_batch(params: list[tuple[str, object]]) -> None:
-    # Mang chap chon khong duoc lam mat ca luot: thu lai lo nay truoc khi bao loi
+    # Mạng chập chờn không được làm mất cả lượt: thử lại lô này trước khi báo lỗi
     for attempt in range(1, WRITE_ATTEMPTS + 1):
         try:
             with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
@@ -81,8 +87,8 @@ def _write_batch(params: list[tuple[str, object]]) -> None:
             time.sleep(WRITE_RETRY_SECONDS * attempt)
 
 
-def embed_pending(digital_copy_id: UUID | None = None, force: bool = False) -> int:
-    """Sinh embedding cho chunk con thieu (force: sinh lai het, dung khi doi model). Tra ve so chunk da ghi."""
+def _pending_chunks(digital_copy_id: UUID | None, force: bool) -> list[tuple]:
+    """(chunk_id, chunk_text, copy_id) cần sinh embedding, theo thứ tự bản số và chunk."""
     conditions = ["c.chunk_text IS NOT NULL"]
     params: list = []
     if digital_copy_id is not None:
@@ -99,6 +105,12 @@ def embed_pending(digital_copy_id: UUID | None = None, force: bool = False) -> i
                 ORDER BY c.digital_copy_id, c.chunk_index""",
             params,
         ).fetchall()
+    return rows
+
+
+def embed_pending(digital_copy_id: UUID | None = None, force: bool = False) -> int:
+    """Sinh embedding cho chunk còn thiếu (force: sinh lại hết, dùng khi đổi model). Trả về số chunk đã ghi."""
+    rows = _pending_chunks(digital_copy_id, force)
     if not rows:
         return 0
 
@@ -107,21 +119,26 @@ def embed_pending(digital_copy_id: UUID | None = None, force: bool = False) -> i
     encode_seconds = write_seconds = 0.0
     saved: list[tuple[str, str, np.ndarray]] = []
     try:
-        # Ghi tung lo voi ket noi rieng: khong giu ket noi khi dang tinh, va ket noi dut chi mat mot lo
+        # Ghi từng lô với kết nối riêng: không giữ kết nối khi đang tính, và kết nối đứt chỉ mất một lô
         for batch_no, start in enumerate(range(0, len(rows), config.EMBEDDING_BATCH_SIZE), start=1):
             batch = rows[start:start + config.EMBEDDING_BATCH_SIZE]
+
             started = time.perf_counter()
-            vectors = _encode(model, [text for _, text, _ in batch], config.EMBEDDING_PASSAGE_PREFIX)
+            texts = [text for _, text, _ in batch]
+            vectors = _encode(model, texts, config.EMBEDDING_PASSAGE_PREFIX)
             encoded = time.perf_counter()
+
             _write_batch([(to_pgvector(vector), chunk_id) for (chunk_id, _, _), vector in zip(batch, vectors)])
-            saved.extend((str(chunk_id), str(copy_id), vector) for (chunk_id, _, copy_id), vector in zip(batch, vectors))
+            saved.extend((str(chunk_id), str(copy_id), vector)
+                         for (chunk_id, _, copy_id), vector in zip(batch, vectors))
+
             encode_seconds += encoded - started
             write_seconds += time.perf_counter() - encoded
             written += len(batch)
             if batch_no % PROGRESS_LOG_BATCHES == 0:
                 log.info("Embedding %d/%d chunk (tinh %.0fs, ghi DB %.0fs)", written, len(rows), encode_seconds, write_seconds)
     finally:
-        # Lo da ghi DB thi dua vao RAM ngay ca khi lo sau loi, de tim kiem vector khop voi DB
+        # Lô đã ghi DB thì đưa vào RAM ngay cả khi lô sau lỗi, để tìm kiếm vector khớp với DB
         vector_store.put(saved)
     log.info("Da sinh embedding cho %d chunk (tinh %.0fs, ghi DB %.0fs)", written, encode_seconds, write_seconds)
     return written
@@ -155,10 +172,10 @@ def clear_query_cache() -> None:
 
 
 def search(text: str, top_k: int, copy_ids: list[str] | None = None) -> list[tuple[str, float]]:
-    """Tra ve (chunk_id, cosine) giam dan. copy_ids: chi tim trong cac ban so nay."""
+    """Trả về (chunk_id, cosine) giảm dần. copy_ids: chỉ tìm trong các bản số này."""
     if _model is None:
         raise EmbedderNotReady(f"Model {config.EMBEDDING_MODEL} chua nap xong")
-    # DB khong co chi muc vector (khong du dung luong) nen tim trong RAM, xem app.vector_store
+    # DB không có chỉ mục vector (không đủ dung lượng) nên tìm trong RAM, xem app.vector_store
     query_vector = encode_query(text)
     try:
         return vector_store.search(query_vector, top_k, copy_ids)
@@ -167,6 +184,7 @@ def search(text: str, top_k: int, copy_ids: list[str] | None = None) -> list[tup
 
 
 def status() -> dict:
+    """Tiến độ sinh embedding (trên DB) và tình trạng model, kho vector trong RAM."""
     with pool.connection() as conn:
         total, embedded = conn.execute(
             """SELECT count(*), count(c.embedding)

@@ -1,7 +1,14 @@
 """
-Boc tach PDF thanh MOT dong tu chuan duy nhat cho ca tai lieu.
-Moi tu mang vi tri day du (Lecture 8 - positional index: record, paragraph, sentence, word no.)
-cong them so trang, dong va toa do tren trang de highlight khi doc.
+Bóc tách PDF thành MỘT dòng từ chuẩn duy nhất cho cả tài liệu.
+
+Mỗi từ mang vị trí đầy đủ (Lecture 8 - positional index: record, paragraph, sentence, word no.),
+cộng thêm số trang, dòng và toạ độ trên trang để highlight khi đọc.
+
+Các bước:
+  1. Đọc ký tự từng trang (rawdict), đổi bảng mã cũ (VNI, TCVN3) sang Unicode, gom ký tự thành từ và dòng.
+  2. Bỏ phần dư thừa: số trang, header/footer lặp lại, trang mục lục.
+  3. Nhận diện chương/mục (theo bookmark của PDF, nếu không có thì theo mẫu "Chương 1", "1.2 ...").
+  4. Đánh số đoạn, câu, dòng cho từng từ.
 """
 import re
 import unicodedata
@@ -12,26 +19,32 @@ import fitz  # PyMuPDF
 
 from app import config
 
+# Bounding box: (x0, y0, x1, y1) theo điểm PDF, gốc trên-trái của trang
+BBox = tuple[float, float, float, float]
+
 MAX_HEADING_LEN = 120
-# Dong lap lai tren >= 50% so trang (va it nhat 3 trang) duoc coi la header/footer
+# Dòng lặp lại trên >= 50% số trang (và ít nhất 3 trang) được coi là header/footer
 BOILERPLATE_PAGE_RATIO = 0.5
 BOILERPLATE_MIN_PAGES = 3
 BOILERPLATE_EDGE_LINES = 3
 
 CHAPTER_RE = re.compile(r"^(chương|chuong|chapter|phần|phan|part)\s+([0-9]+|[ivxlcdm]+)\b", re.IGNORECASE)
-# Sau "Chuong 2" chi co the la het dong, dau phan cach hoac ten chuong viet hoa; "Chuong 2 de cap..." la cau van
+# Sau "Chương 2" chỉ có thể là hết dòng, dấu phân cách hoặc tên chương viết hoa; "Chương 2 đề cập..." là câu văn
 CHAPTER_SEPARATORS = ":.-–—"
-# Font tieng Viet cu ghi "ư/Ư" thanh U+01A3/U+01A2 ("ƣ/Ƣ", khong co trong tieng Viet) nen phai doi ve ky tu dung
-LOOKALIKE_CHARS = str.maketrans({"ƣ": "ư", "Ƣ": "Ư"})
-DOTLESS_I_RE = re.compile("ı(?=[\u0300-\u036f])")
-SPACE_BEFORE_MARK_RE = re.compile("\\s+(?=[\u0300-\u036f])")
-# "1.2 Gioi thieu", "2.3.1. Mo hinh" - bat buoc chu cai hoa sau so de tranh nham voi so lieu trong cau
+# "1.2 Giới thiệu", "2.3.1. Mô hình" - bắt buộc chữ cái hoa sau số để tránh nhầm với số liệu trong câu
 SECTION_RE = re.compile(r"^\d+(\.\d+){1,3}\.?\s+[A-ZÀ-Ỹ]")
 PAGE_NUMBER_RE = re.compile(r"^\s*(trang\s*|page\s*)?\d{1,4}\s*$", re.IGNORECASE)
 SENTENCE_END_RE = re.compile(r"[.?!…]+[\"'”’)\]]*$")
-# Dau cach thuong rong ~0.25 co chu; khoang trong > 0.12 co chu (khoang nua dau cach) la ranh gioi tu
+
+# Font tiếng Việt cũ ghi "ư/Ư" thành U+01A3/U+01A2 ("ƣ/Ƣ", không có trong tiếng Việt) nên phải đổi về ký tự đúng
+LOOKALIKE_CHARS = str.maketrans({"ƣ": "ư", "Ƣ": "Ư"})
+DOTLESS_I_RE = re.compile("ı(?=[\u0300-\u036f])")
+SPACE_BEFORE_MARK_RE = re.compile("\\s+(?=[\u0300-\u036f])")
+
+# Dấu cách thường rộng ~0.25 cỡ chữ; khoảng trống > 0.12 cỡ chữ (khoảng nửa dấu cách) là ranh giới từ
 WORD_GAP_RATIO = 0.12
-# Dong co dau cham dan ". . . . ." (muc luc, danh sach hinh/bang)
+
+# Dòng có dấu chấm dẫn ". . . . ." (mục lục, danh sách hình/bảng)
 LEADER_RE = re.compile(r"(\.\s?){5,}")
 TOC_MIN_LEADER_LINES = 3
 TOC_LEADER_RATIO = 0.3
@@ -41,15 +54,15 @@ TOC_LEADER_RATIO = 0.3
 class Word:
     text: str
     page: int  # 1-based
-    paragraph: int  # 1-based, dem tren toan tai lieu
-    sentence: int  # 1-based, dem tren toan tai lieu
-    line: int  # 1-based, dem tren toan tai lieu (gop toa do highlight theo dong)
-    bbox: tuple[float, float, float, float]
+    paragraph: int  # 1-based, đếm trên toàn tài liệu
+    sentence: int  # 1-based, đếm trên toàn tài liệu
+    line: int  # 1-based, đếm trên toàn tài liệu (gộp toạ độ highlight theo dòng)
+    bbox: BBox
 
 
 @dataclass
 class Heading:
-    start: int  # vi tri tu bat dau chuong/muc
+    start: int  # vị trí từ bắt đầu chương/mục
     chapter: str | None
     section: str | None
 
@@ -59,7 +72,7 @@ class ExtractionResult:
     words: list[Word]
     headings: list[Heading]
     page_count: int
-    quality: float  # ty le trang co van ban trich xuat duoc
+    quality: float  # tỷ lệ trang có văn bản trích xuất được
     page_labels: dict[int, str] = field(default_factory=dict)
     page_sizes: list[tuple[float, float]] = field(default_factory=list)
 
@@ -68,56 +81,32 @@ class ExtractionResult:
 class _Line:
     text: str
     block: int
-    words: list[tuple[str, tuple[float, float, float, float]]]
+    words: list[tuple[str, BBox]]
 
 
-def _is_chapter_heading(text: str) -> bool:
-    match = CHAPTER_RE.match(text)
-    if not match:
-        return False
-    rest = text[match.end():].lstrip()
-    return not rest or rest[0] in CHAPTER_SEPARATORS or rest[0].isupper()
+# ---------------------------------------------------------------- Bảng mã cũ: VNI
 
-
-# Font VNI (VNI-Times, VNI-Helve...) khong co bang ToUnicode: chu Viet ra thanh chu Latin-1 theo bang ma VNI-Windows,
-# vd "Chöông 3. Baøi toaùn" = "Chương 3. Bài toán". Mot so ky tu la chu rieng (ơ, ư, đ, ỉ, ĩ, ị, ỵ), con lai la dau
-# dat sau nguyen am goc => doi thanh dau rieng (combining) roi NFC hop nhat nhu cac font khac.
+# Font VNI (VNI-Times, VNI-Helve...) không có bảng ToUnicode: chữ Việt ra thành chữ Latin-1 theo bảng mã VNI-Windows,
+# vd "Chöông 3. Baøi toaùn" = "Chương 3. Bài toán". Một số ký tự là chữ riêng (ơ, ư, đ, ỉ, ĩ, ị, ỵ), còn lại là dấu
+# đặt sau nguyên âm gốc => đổi thành dấu rời (combining) rồi NFC hợp nhất như các font khác.
 _VNI_LETTERS = {"ô": "ơ", "Ô": "Ơ", "ö": "ư", "Ö": "Ư", "ñ": "đ", "Ñ": "Đ", "æ": "ỉ", "Æ": "Ỉ", "ó": "ĩ", "Ó": "Ĩ",
                 "ò": "ị", "Ò": "Ị", "î": "ỵ", "Î": "Ỵ"}
 _VNI_MARKS = {
-    "ù": "́", "ø": "̀", "û": "̉", "õ": "̃", "ï": "̣",  # sac huyen hoi nga nang
+    "ù": "́", "ø": "̀", "û": "̉", "õ": "̃", "ï": "̣",  # sắc huyền hỏi ngã nặng
     "â": "̂", "á": "̂́", "à": "̂̀", "å": "̂̉", "ã": "̂̃",
-    "ä": "̣̂",  # mu (â ê ô) va mu + dau thanh
+    "ä": "̣̂",  # mũ (â ê ô) và mũ + dấu thanh
     "ê": "̆", "é": "̆́", "è": "̆̀", "ú": "̆̉", "ü": "̆̃",
-    "ë": "̣̆",  # trang (ă) va trang + dau thanh
+    "ë": "̣̆",  # trăng (ă) và trăng + dấu thanh
 }
 _VNI_MARKS.update({k.upper(): v for k, v in list(_VNI_MARKS.items())})
-
-
-# Font TCVN3/ABC (.VnTime, .VnArial... ; ban chu hoa .VnTimeH) va LaTeX vntex ma cu: moi chu Viet co dau la MOT
-# byte Latin-1, vd "tÝnh chÊt kh«ng chÖch" = "tính chất không chệch". "­" (soft hyphen 0xAD) la "ư".
-_TCVN3 = dict(zip(
-    "¡¢£¤¥¦§¨©ª«¬\xad®µ¶·¸¹»¼½¾ÆÇÈÉÊËÌÎÏÐÑÒÓÔÕÖ×ØÜÝÞßáâãäåæçèéêëìíîïñòóôõö÷øùúûüýþ",
-    "ĂÂÊÔƠƯĐăâêôơưđàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ", strict=True))
-# Ky tu chi co trong van ban ma TCVN3 (khong co trong tieng Viet Unicode): dung de nhan dien ca tai lieu
-_TCVN3_SIGNATURE = set("¡¢£¤¥¦§¨ª«¬\xad®µ¶·¸¹»¼½¾ÆÇËÎÏÐÖØÜÞßäåæçëîïðö÷øûüþ")
-_TCVN3_MIN_RATIO = 0.02
-_TCVN3_SAMPLE_PAGES = 20
-_D_LOOKALIKES = {"ñ": "đ", "Ñ": "Đ", "ð": "đ", "Ð": "Đ"}
-# Font toan/ky hieu giu nguyen (LaTeX: CMMI, CMSY, CMEX, MSBM...; Symbol, Math)
-_MATH_FONT_RE = re.compile(r"cmmi|cmsy|cmex|msbm|msam|symbol|math|wingding", re.IGNORECASE)
 
 
 def _is_vni_font(font_name: str) -> bool:
     return "vni" in (font_name or "").lower()
 
 
-def _is_tcvn3_font(font_name: str) -> bool:
-    return ".vn" in (font_name or "").lower()
-
-
 def _vni_chars(chars: list[dict]) -> list[dict]:
-    """Doi cac ky tu cua mot span font VNI sang Unicode, giu nguyen bbox (dau tach ra dung bbox cua ky tu goc)."""
+    """Đổi các ký tự của một span font VNI sang Unicode, giữ nguyên bbox (dấu tách ra dùng bbox của ký tự gốc)."""
     out = []
     for ch in chars:
         c = ch["c"]
@@ -130,41 +119,48 @@ def _vni_chars(chars: list[dict]) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- Bảng mã cũ: TCVN3
+
+# Font TCVN3/ABC (.VnTime, .VnArial... ; bản chữ hoa .VnTimeH) và LaTeX vntex mã cũ: mỗi chữ Việt có dấu là MỘT
+# byte Latin-1, vd "tÝnh chÊt kh«ng chÖch" = "tính chất không chệch". "­" (soft hyphen 0xAD) là "ư".
+_TCVN3 = dict(zip(
+    "¡¢£¤¥¦§¨©ª«¬\xad®µ¶·¸¹»¼½¾ÆÇÈÉÊËÌÎÏÐÑÒÓÔÕÖ×ØÜÝÞßáâãäåæçèéêëìíîïñòóôõö÷øùúûüýþ",
+    "ĂÂÊÔƠƯĐăâêôơưđàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ", strict=True))
+# Ký tự chỉ có trong văn bản mã TCVN3 (không có trong tiếng Việt Unicode): dùng để nhận diện cả tài liệu
+_TCVN3_SIGNATURE = set("¡¢£¤¥¦§¨ª«¬\xad®µ¶·¸¹»¼½¾ÆÇËÎÏÐÖØÜÞßäåæçëîïðö÷øûüþ")
+_TCVN3_MIN_RATIO = 0.02
+_TCVN3_SAMPLE_PAGES = 20
+# Văn bản Unicode xuất từ tài liệu từng gõ bằng font cũ: "đ" còn sót thành "ñ"/"ð"
+_D_LOOKALIKES = {"ñ": "đ", "Ñ": "Đ", "ð": "đ", "Ð": "Đ"}
+# Font toán/ký hiệu giữ nguyên (LaTeX: CMMI, CMSY, CMEX, MSBM...; Symbol, Math)
+_MATH_FONT_RE = re.compile(r"cmmi|cmsy|cmex|msbm|msam|symbol|math|wingding", re.IGNORECASE)
+
+
+def _is_tcvn3_font(font_name: str) -> bool:
+    return ".vn" in (font_name or "").lower()
+
+
 def _tcvn3_chars(chars: list[dict], upper: bool, type3: bool = False) -> list[dict]:
     out = []
     for ch in chars:
         c = _TCVN3.get(ch["c"], ch["c"])
         out.append({**ch, "c": c.upper() if upper else c})
+
     if type3:
-        # Font Type3 cua LaTeX vntex ma cu ghi chu "c" thanh dau cach ("thø " = "thức", " ña" = "của"); khoang cach
-        # that giua cac tu nam o khoang ho vi tri, khong phai ky tu => dau cach sat chu cai la "c"
+        # Font Type3 của LaTeX vntex mã cũ ghi chữ "c" thành dấu cách ("thø " = "thức", " ña" = "của"); khoảng cách
+        # thật giữa các từ nằm ở khoảng hở vị trí, không phải ký tự => dấu cách sát chữ cái là "c"
         for i, ch in enumerate(out):
-            if ch["c"] == " ":
-                before = out[i - 1]["c"] if i > 0 else ""
-                after = out[i + 1]["c"] if i + 1 < len(out) else ""
-                if (before.isalpha() or not before) and (after.isalpha() or not after) and (before or after):
-                    out[i] = {**ch, "c": "c"}
+            if ch["c"] != " ":
+                continue
+            before = out[i - 1]["c"] if i > 0 else ""
+            after = out[i + 1]["c"] if i + 1 < len(out) else ""
+            if (before.isalpha() or not before) and (after.isalpha() or not after) and (before or after):
+                out[i] = {**ch, "c": "c"}
     return out
 
 
-def _span_chars(span: dict, tcvn3_doc: bool) -> list[dict]:
-    """Ky tu cua span sau khi doi bang ma cu (VNI, TCVN3) sang Unicode."""
-    font = span.get("font") or ""
-    if _is_vni_font(font):
-        return _vni_chars(span["chars"])
-    if _is_tcvn3_font(font) or (tcvn3_doc and not _MATH_FONT_RE.search(font)):
-        # .VnTimeH, .VnArialH...: font chu hoa, ma chu thuong hien thi thanh chu hoa
-        base = font.split("+")[-1].split(",")[0]
-        return _tcvn3_chars(span["chars"], upper=_is_tcvn3_font(font) and base.endswith("H"),
-                            type3=tcvn3_doc and font.endswith("-T3"))
-    # Van ban Unicode xuat tu tai lieu tung go bang VNI/font cu: "đ" con sot thanh "ñ"/"ð" ("ñoạn", "ðường")
-    if any(ch["c"] in _D_LOOKALIKES for ch in span["chars"]):
-        return [{**ch, "c": _D_LOOKALIKES.get(ch["c"], ch["c"])} for ch in span["chars"]]
-    return span["chars"]
-
-
 def _is_tcvn3_document(doc: fitz.Document) -> bool:
-    """Tai lieu dung ma TCVN3 ma ten font khong lo ra (vd LaTeX vntex dung font CMR): dem ky tu dac trung TCVN3."""
+    """Tài liệu dùng mã TCVN3 mà tên font không lộ ra (vd LaTeX vntex dùng font CMR): đếm ký tự đặc trưng TCVN3."""
     count = signature = 0
     step = max(1, doc.page_count // _TCVN3_SAMPLE_PAGES)
     for index in range(0, doc.page_count, step):
@@ -181,57 +177,77 @@ def _is_tcvn3_document(doc: fitz.Document) -> bool:
     return count > 0 and signature / count >= _TCVN3_MIN_RATIO
 
 
+def _span_chars(span: dict, tcvn3_doc: bool) -> list[dict]:
+    """Ký tự của span sau khi đổi bảng mã cũ (VNI, TCVN3) sang Unicode."""
+    font = span.get("font") or ""
+    if _is_vni_font(font):
+        return _vni_chars(span["chars"])
+
+    if _is_tcvn3_font(font) or (tcvn3_doc and not _MATH_FONT_RE.search(font)):
+        # .VnTimeH, .VnArialH...: font chữ hoa, mã chữ thường hiển thị thành chữ hoa
+        base = font.split("+")[-1].split(",")[0]
+        upper = _is_tcvn3_font(font) and base.endswith("H")
+        type3 = tcvn3_doc and font.endswith("-T3")
+        return _tcvn3_chars(span["chars"], upper=upper, type3=type3)
+
+    # Văn bản Unicode xuất từ tài liệu từng gõ bằng VNI/font cũ: "đ" còn sót thành "ñ"/"ð" ("ñoạn", "ðường")
+    if any(ch["c"] in _D_LOOKALIKES for ch in span["chars"]):
+        return [{**ch, "c": _D_LOOKALIKES.get(ch["c"], ch["c"])} for ch in span["chars"]]
+    return span["chars"]
+
+
+# ---------------------------------------------------------------- Chuẩn hoá văn bản
+
 def _clean(text: str) -> str:
-    # Doi truoc khi chuan hoa de dau rieng le dat sau "ƣ" van hop nhat duoc thanh "ừ", "ứ"...
+    # Đổi trước khi chuẩn hoá để dấu rời đặt sau "ƣ" vẫn hợp nhất được thành "ừ", "ứ"...
     text = text.translate(LOOKALIKE_CHARS)
-    # LaTeX ghi "í" thanh "ı" (i khong cham) + dau sac rieng; dau con sot lai sau khoang trang thi gan ve chu truoc
+    # LaTeX ghi "í" thành "ı" (i không chấm) + dấu sắc rời; dấu còn sót lại sau khoảng trắng thì gắn về chữ trước
     text = DOTLESS_I_RE.sub("i", text)
     text = SPACE_BEFORE_MARK_RE.sub("", text)
-    # NFKC: hop nhat dau tieng Viet nhu NFC, dong thoi tach ligature cua LaTeX ("ﬁ" -> "fi")
+    # NFKC: hợp nhất dấu tiếng Việt như NFC, đồng thời tách ligature của LaTeX ("ﬁ" -> "fi")
     text = unicodedata.normalize("NFKC", text)
-    # Bo ky tu vung rieng (Private Use) - thuong la glyph bullet cua font Wingdings/Symbol dinh vao tu
-    # Ky tu dieu khien (Cc, vd NUL cua font toan hoc) cung bo: Postgres khong nhan NUL trong cot text
+    # Bỏ ký tự vùng riêng (Private Use) - thường là glyph bullet của font Wingdings/Symbol dính vào từ.
+    # Ký tự điều khiển (Cc, vd NUL của font toán học) cũng bỏ: Postgres không nhận NUL trong cột text
     text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Co", "Cc") or ch.isspace())
-    # Soft hyphen (U+00AD): Word/PDF hay dung cho dau gach noi that ("no-ron")
+    # Soft hyphen (U+00AD): Word/PDF hay dùng cho dấu gạch nối thật ("nơ-ron")
     text = text.replace("­", "-")
     return re.sub(r"\s+", " ", text).strip()
 
 
 def _key(text: str) -> str:
+    """Khoá so sánh dòng: chữ thường, bỏ mọi ký tự không phải chữ/số."""
     return re.sub(r"[^\w]+", "", _clean(text).lower())
 
 
 def _boilerplate_key(text: str) -> str:
-    # Bo chu so de "Chuong 1 - Trang 5" va "Chuong 1 - Trang 6" duoc tinh la cung mot dong
+    # Bỏ chữ số để "Chương 1 - Trang 5" và "Chương 1 - Trang 6" được tính là cùng một dòng
     return re.sub(r"\d+", "#", _key(text))
 
 
-def _toc_by_page(doc: fitz.Document) -> dict[int, list[tuple[int, str]]]:
-    by_page: dict[int, list[tuple[int, str]]] = {}
-    for level, title, page in doc.get_toc(simple=True):
-        if level <= 2 and page >= 1 and title.strip():
-            by_page.setdefault(page, []).append((level, _clean(title)[:255]))
-    return by_page
+# ---------------------------------------------------------------- Ký tự -> từ -> dòng
 
-
-def _next_base(line_chars: list, i: int):
-    """Bbox cua ky tu thuong (khong phai dau cach / dau rieng) dau tien sau vi tri i trong dong."""
+def _next_base_char(line_chars: list, i: int) -> dict | None:
+    """Ký tự thường (không phải dấu cách / dấu rời) đầu tiên sau vị trí i trong dòng."""
     for ch, _ in line_chars[i + 1:]:
         if not ch["c"].isspace() and not unicodedata.combining(ch["c"]):
-            return ch["bbox"]
+            return ch
     return None
 
 
+def _next_base(line_chars: list, i: int):
+    """Bbox của ký tự thường đầu tiên sau vị trí i, None nếu hết dòng."""
+    ch = _next_base_char(line_chars, i)
+    return ch["bbox"] if ch is not None else None
+
+
 def _next_char(line_chars: list, i: int) -> str:
-    """Ky tu thuong dau tien sau vi tri i (bo qua dau cach / dau rieng), "" neu het dong."""
-    for ch, _ in line_chars[i + 1:]:
-        if not ch["c"].isspace() and not unicodedata.combining(ch["c"]):
-            return ch["c"]
-    return ""
+    """Ký tự thường đầu tiên sau vị trí i, "" nếu hết dòng."""
+    ch = _next_base_char(line_chars, i)
+    return ch["c"] if ch is not None else ""
 
 
 def _has_real_space(line_chars: list) -> bool:
-    """Dong co it nhat mot dau cach chiem khoang trong that (chu sau bat dau sau dau cach > nguong ranh gioi tu)."""
+    """Dòng có ít nhất một dấu cách chiếm khoảng trống thật (chữ sau bắt đầu sau dấu cách > ngưỡng ranh giới từ)."""
     for i, (ch, size) in enumerate(line_chars):
         if ch["c"].isspace():
             following = _next_base(line_chars, i)
@@ -242,9 +258,9 @@ def _has_real_space(line_chars: list) -> bool:
 
 def _is_phantom_space(space, previous, following, size: float) -> bool:
     """
-    Mot so font tieng Viet (Word/VNI xuat PDF) chen ky tu dau cach "ma" sat canh dau rieng de dat dau chong len
-    chu: dau cach nay nam de len chu dung truoc hoac chu dung sau no thay vi chiem mot khoang trong that.
-    Chi xet dau cach ngay canh dau rieng (goi tu _page_lines): co PDF ma dau cach that cung chong len chu.
+    Một số font tiếng Việt (Word/VNI xuất PDF) chèn ký tự dấu cách "ma" sát cạnh dấu rời để đặt dấu chồng lên
+    chữ: dấu cách này nằm đè lên chữ đứng trước hoặc chữ đứng sau nó thay vì chiếm một khoảng trống thật.
+    Chỉ xét dấu cách ngay cạnh dấu rời: có PDF mà dấu cách thật cũng chồng lên chữ.
     """
     tolerance = size * 0.05
     if previous is not None and space[0] < previous[2] - tolerance:
@@ -252,102 +268,261 @@ def _is_phantom_space(space, previous, following, size: float) -> bool:
     return following is not None and following[0] < space[2] - tolerance
 
 
+class _WordBuilder:
+    """Gom các ký tự của MỘT dòng thành danh sách từ (text, bbox)."""
+
+    def __init__(self):
+        self.words: list[tuple[str, BBox]] = []
+        self.chars: list[str] = []  # ký tự của từ đang gom
+        self.box: list[float] | None = None  # bbox của từ đang gom
+        self.previous: tuple[float, ...] | None = None  # bbox ký tự thường gần nhất (đã nới theo dấu rời)
+
+    def flush(self) -> None:
+        """Kết thúc từ đang gom."""
+        text = _clean("".join(self.chars))
+        if text and self.box is not None:
+            x0, y0, x1, y1 = self.box
+            self.words.append((text, (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))))
+        self.chars, self.box = [], None
+
+    def add_mark(self, mark: str, bbox) -> None:
+        """
+        Dấu tiếng Việt là glyph rời rộng 0, có thể đặt lệch trái/phải chữ gốc: luôn gắn vào chữ đứng trước
+        và chỉ mở rộng mép phải của chữ đó (không bao giờ thu hẹp), rồi mới tính khoảng trống.
+        """
+        if self.chars:
+            self.chars.append(mark)
+        elif self.words:
+            text, word_box = self.words[-1]
+            self.words[-1] = (_clean(text + mark), word_box)
+        if self.previous is not None:
+            x0, y0, x1, y1 = self.previous
+            self.previous = (x0, y0, max(x1, bbox[2]), y1)
+
+    def add_char(self, c: str, bbox, size: float) -> None:
+        # Khoảng trống với chữ trước đủ rộng => ranh giới từ (dù PDF không ghi dấu cách)
+        if self.previous is not None and bbox[0] - self.previous[2] > size * WORD_GAP_RATIO:
+            self.flush()
+        self.chars.append(c)
+        if self.box is None:
+            self.box = list(bbox)
+        else:
+            self.box = [min(self.box[0], bbox[0]), min(self.box[1], bbox[1]),
+                        max(self.box[2], bbox[2]), max(self.box[3], bbox[3])]
+        self.previous = bbox
+
+    def is_ignorable_space(self, line_chars: list, i: int, has_real_space: bool) -> bool:
+        """Dấu cách ở vị trí i không phải ranh giới từ (dấu cách "ma" hoặc dấu cách rộng 0)."""
+        ch, size = line_chars[i]
+        bbox = ch["bbox"]
+        following = _next_base(line_chars, i)
+
+        beside_mark = any(0 <= j < len(line_chars) and unicodedata.combining(line_chars[j][0]["c"])
+                          for j in (i - 1, i + 1))
+        if beside_mark and _is_phantom_space(bbox, self.previous, following, size):
+            return True
+
+        # Dấu cách rộng 0 (font CID xuất từ Word): chữ sau dính liền chữ trước, không có khoảng trắng nhìn thấy
+        # trên trang => không phải ranh giới từ ("trấ n" -> "trấn", "khá ch" -> "khách").
+        # Chỉ áp dụng khi: chữ trước là chữ có dấu (chỗ dấu cách "ma" thay cho glyph dấu cũ) và dòng có dấu cách
+        # thật rộng bình thường (có PDF mà mọi dấu cách đều rộng 0 => không phân biệt được)
+        if self.previous is None or following is None or not self.chars:
+            return False
+        previous_has_mark = len(unicodedata.normalize("NFD", self.chars[-1])) > 1
+        max_gap = size * WORD_GAP_RATIO
+        return (previous_has_mark
+                and has_real_space
+                and following[0] - self.previous[2] <= max_gap
+                and following[0] - bbox[0] <= max_gap
+                and _next_char(line_chars, i).isalpha())
+
+
+def _line_words(line_chars: list) -> list[tuple[str, BBox]]:
+    """Ký tự của một dòng (ký tự, cỡ chữ) -> các từ (text, bbox)."""
+    builder = _WordBuilder()
+    has_real_space = _has_real_space(line_chars)
+    for i, (ch, size) in enumerate(line_chars):
+        c, bbox = ch["c"], ch["bbox"]
+        if unicodedata.combining(c):
+            builder.add_mark(c, bbox)
+        elif c.isspace():
+            if not builder.is_ignorable_space(line_chars, i, has_real_space):
+                builder.flush()
+                builder.previous = None
+        else:
+            builder.add_char(c, bbox, size)
+    builder.flush()
+    return builder.words
+
+
 def _page_lines(page: fitz.Page, tcvn3_doc: bool = False) -> list[_Line]:
     """
-    Dung tu o muc KY TU (rawdict) thay vi get_text("words"): pdfTeX voi font tieng Viet khong ghi ky tu dau cach
-    sau glyph co dau chong (e, o, u...) ma chi de mot khoang trong bang do rong dau cach, khien "Hệ cơ sở dữ liệu"
-    bi doc thanh "Hệcơ sởdữliệu". Khoang trong giua hai ky tu > WORD_GAP_RATIO x co chu => ranh gioi tu.
+    Dựng từ ở mức KÝ TỰ (rawdict) thay vì get_text("words"): pdfTeX với font tiếng Việt không ghi ký tự dấu cách
+    sau glyph có dấu chồng (ê, ơ, ư...) mà chỉ để một khoảng trống bằng độ rộng dấu cách, khiến "Hệ cơ sở dữ liệu"
+    bị đọc thành "Hệcơ sởdữliệu". Khoảng trống giữa hai ký tự > WORD_GAP_RATIO x cỡ chữ => ranh giới từ.
+    Dòng chỉ chứa số trang bị bỏ.
     """
     lines: list[_Line] = []
     raw = page.get_text("rawdict", sort=True)
     for block_no, block in enumerate(raw["blocks"]):
         if block.get("type") != 0:
-            continue
+            continue  # bỏ block ảnh
         for line in block["lines"]:
-            words: list[tuple[str, tuple[float, float, float, float]]] = []
-            chars: list[str] = []
-            box: list[float] | None = None
-            previous: tuple[float, ...] | None = None
-
-            def flush():
-                nonlocal chars, box
-                text = _clean("".join(chars))
-                if text and box is not None:
-                    words.append((text, (round(box[0], 1), round(box[1], 1), round(box[2], 1), round(box[3], 1))))
-                chars, box = [], None
-
             line_chars = [(ch, span["size"]) for span in line["spans"] for ch in _span_chars(span, tcvn3_doc)]
-            has_real_space = _has_real_space(line_chars)
-            for i, (ch, size) in enumerate(line_chars):
-                c, bbox = ch["c"], ch["bbox"]
-                if unicodedata.combining(c):
-                    # Dau tieng Viet la glyph rieng rong 0, co the dat lech trai/phai chu goc: luon gan vao chu dung
-                    # truoc va chi mo rong mep phai cua chu do (khong bao gio thu hep), roi moi tinh khoang trong
-                    if chars:
-                        chars.append(c)
-                    elif words:
-                        words[-1] = (_clean(words[-1][0] + c), words[-1][1])
-                    if previous is not None:
-                        previous = (previous[0], previous[1], max(previous[2], bbox[2]), previous[3])
-                    continue
-                if c.isspace():
-                    beside_mark = any(0 <= j < len(line_chars) and unicodedata.combining(line_chars[j][0]["c"])
-                                      for j in (i - 1, i + 1))
-                    following = _next_base(line_chars, i)
-                    if beside_mark and _is_phantom_space(bbox, previous, following, size):
-                        continue
-                    # Dau cach rong 0 (font CID xuat tu Word): chu sau dinh lien chu truoc, khong co khoang trang
-                    # nhin thay tren trang => khong phai ranh gioi tu ("trấ n" -> "trấn", "khá ch" -> "khách")
-                    # Chi ap dung khi: chu truoc la chu co dau (cho dau cach "ma" thay cho glyph dau cu) va dong co
-                    # dau cach that rong binh thuong (co PDF ma moi dau cach deu rong 0 => khong phan biet duoc)
-                    if (previous is not None and following is not None and chars
-                            and len(unicodedata.normalize("NFD", chars[-1])) > 1
-                            and has_real_space
-                            and following[0] - previous[2] <= size * WORD_GAP_RATIO
-                            and following[0] - bbox[0] <= size * WORD_GAP_RATIO
-                            and _next_char(line_chars, i).isalpha()):
-                        continue
-                    flush()
-                    previous = None
-                    continue
-                if previous is not None and bbox[0] - previous[2] > size * WORD_GAP_RATIO:
-                    flush()
-                chars.append(c)
-                box = list(bbox) if box is None else [min(box[0], bbox[0]), min(box[1], bbox[1]),
-                                                      max(box[2], bbox[2]), max(box[3], bbox[3])]
-                previous = bbox
-            flush()
+            words = _line_words(line_chars)
             if words:
-                lines.append(_Line(" ".join(w for w, _ in words), block_no, words))
-    return [l for l in lines if not PAGE_NUMBER_RE.match(l.text)]
+                lines.append(_Line(" ".join(text for text, _ in words), block_no, words))
+    return [line for line in lines if not PAGE_NUMBER_RE.match(line.text)]
 
+
+# ---------------------------------------------------------------- Phần dư thừa: header/footer, mục lục
 
 def _edge_lines(lines: list[_Line]) -> list[_Line]:
-    """Header/footer chi nam o vai dong dau / cuoi trang. Khong xet ca trang: PDF ma moi tu la mot dong (LaTeX
-    font Type3) se bi coi tu thong dung nhu "của", "là" la dong lap lai va bi xoa."""
+    """
+    Header/footer chỉ nằm ở vài dòng đầu / cuối trang. Không xét cả trang: PDF mà mỗi từ là một dòng (LaTeX
+    font Type3) sẽ bị coi từ thông dụng như "của", "là" là dòng lặp lại và bị xoá.
+    """
     if len(lines) <= 2 * BOILERPLATE_EDGE_LINES:
         return lines
     return lines[:BOILERPLATE_EDGE_LINES] + lines[-BOILERPLATE_EDGE_LINES:]
 
 
 def _find_boilerplate(pages: list[list[_Line]]) -> set[str]:
-    """Tai lieu XLVB muc 1.3 buoc 1 - loai bo phan du thua: header/footer lap lai tren nhieu trang."""
+    """XLVB mục 1.3 bước 1 - loại bỏ phần dư thừa: header/footer lặp lại trên nhiều trang."""
     if len(pages) < BOILERPLATE_MIN_PAGES:
         return set()
     counts = Counter()
     for lines in pages:
-        counts.update({_boilerplate_key(l.text) for l in _edge_lines(lines) if len(l.text) <= MAX_HEADING_LEN})
+        counts.update({_boilerplate_key(line.text) for line in _edge_lines(lines) if len(line.text) <= MAX_HEADING_LEN})
     threshold = max(BOILERPLATE_MIN_PAGES, len(pages) * BOILERPLATE_PAGE_RATIO)
-    return {k for k, n in counts.items() if k and n >= threshold}
+    return {key for key, n in counts.items() if key and n >= threshold}
+
+
+def _remove_boilerplate(lines: list[_Line], boilerplate: set[str]) -> list[_Line]:
+    """Bỏ các dòng header/footer (chỉ xét ở mép trang)."""
+    edges = {id(line) for line in _edge_lines(lines)}
+    return [line for line in lines if id(line) not in edges or _boilerplate_key(line.text) not in boilerplate]
 
 
 def _is_toc_page(lines: list[_Line]) -> bool:
-    """Trang muc luc / danh sach hinh / bang: nhieu dong dau cham dan, chi lap lai tieu de => phan du thua."""
-    leaders = sum(1 for l in lines if LEADER_RE.search(l.text))
+    """Trang mục lục / danh sách hình / bảng: nhiều dòng dấu chấm dẫn, chỉ lặp lại tiêu đề => phần dư thừa."""
+    leaders = sum(1 for line in lines if LEADER_RE.search(line.text))
     return leaders >= TOC_MIN_LEADER_LINES and leaders >= len(lines) * TOC_LEADER_RATIO
 
 
+# ---------------------------------------------------------------- Chương / mục
+
+def _toc_by_page(doc: fitz.Document) -> dict[int, list[tuple[int, str]]]:
+    """Bookmark cấp 1-2 của PDF, nhóm theo trang: trang -> [(cấp, tiêu đề)]."""
+    by_page: dict[int, list[tuple[int, str]]] = {}
+    for level, title, page in doc.get_toc(simple=True):
+        if level <= 2 and page >= 1 and title.strip():
+            by_page.setdefault(page, []).append((level, _clean(title)[:255]))
+    return by_page
+
+
+def _is_chapter_heading(text: str) -> bool:
+    match = CHAPTER_RE.match(text)
+    if not match:
+        return False
+    rest = text[match.end():].lstrip()
+    return not rest or rest[0] in CHAPTER_SEPARATORS or rest[0].isupper()
+
+
+class _DocumentBuilder:
+    """Dựng dòng từ của cả tài liệu: đánh số đoạn/câu/dòng và ghi nhận chương/mục."""
+
+    def __init__(self):
+        self.words: list[Word] = []
+        self.headings: list[Heading] = []
+        self.chapter: str | None = None
+        self.section: str | None = None
+        self.paragraph = 0
+        self.sentence = 0
+        self.line_no = 0
+        self.sentence_open = False  # câu hiện tại chưa gặp dấu kết thúc
+
+    def apply_heading(self, level: int, title: str) -> None:
+        """Bắt đầu chương (level 1) hoặc mục (level 2) mới từ vị trí từ hiện tại."""
+        if level == 1:
+            self.chapter, self.section = title, None
+        else:
+            self.section = title
+        heading = Heading(len(self.words), self.chapter, self.section)
+        # Nhiều tiêu đề cùng vị trí (vd chương rồi mục ngay sau) thì giữ cái sau cùng
+        if self.headings and self.headings[-1].start == len(self.words):
+            self.headings[-1] = heading
+        else:
+            self.headings.append(heading)
+
+    def detect_heading(self, lines: list[_Line], i: int) -> bool:
+        """PDF không có bookmark: nhận diện "Chương 1..." / "1.2 ..." theo mẫu. Trả về True nếu là tiêu đề."""
+        text = lines[i].text
+        if len(text) > MAX_HEADING_LEN:
+            return False
+        if _is_chapter_heading(text):
+            title = text
+            # "CHƯƠNG 1" thường có tên chương ở dòng kế tiếp
+            if len(text.split()) <= 3 and i + 1 < len(lines) and len(lines[i + 1].text) <= MAX_HEADING_LEN:
+                title = f"{text}: {lines[i + 1].text}"
+            self.apply_heading(1, title[:255])
+            return True
+        if SECTION_RE.match(text):
+            self.apply_heading(2, text[:255])
+            return True
+        return False
+
+    def add_page(self, page_no: int, lines: list[_Line], toc_entries: list[tuple[int, str]], use_toc: bool) -> None:
+        # Bookmark chỉ cho biết trang: tiêu đề xuất hiện trong trang thì đổi chương/mục đúng dòng đó,
+        # không tìm thấy thì coi như bắt đầu từ đầu trang
+        line_keys = [_key(line.text) for line in lines]
+        pending = []  # (cấp, tiêu đề, khoá) chờ gặp dòng tiêu đề trong trang
+        for level, title in toc_entries:
+            title_key = _key(title)[:40]
+            if title_key and any(key.startswith(title_key) for key in line_keys):
+                pending.append((level, title, title_key))
+            else:
+                self.apply_heading(level, title)
+
+        previous_block = None
+        for i, line in enumerate(lines):
+            is_heading = False
+            if use_toc:
+                for heading in pending:
+                    level, title, title_key = heading
+                    if line_keys[i].startswith(title_key):
+                        self.apply_heading(level, title)
+                        pending.remove(heading)
+                        is_heading = True
+                        break
+            else:
+                is_heading = self.detect_heading(lines, i)
+
+            # Block của PyMuPDF ~ đoạn văn; tiêu đề luôn tách thành đoạn riêng
+            if line.block != previous_block or is_heading:
+                self.paragraph += 1
+                self.sentence_open = False
+            previous_block = None if is_heading else line.block
+            self.line_no += 1
+
+            self.add_line_words(line, page_no)
+            if is_heading:
+                self.sentence_open = False
+
+    def add_line_words(self, line: _Line, page_no: int) -> None:
+        for text, bbox in line.words:
+            if not self.sentence_open:
+                self.sentence += 1
+                self.sentence_open = True
+            self.words.append(Word(text, page_no, self.paragraph, self.sentence, self.line_no, bbox))
+            if SENTENCE_END_RE.search(text):
+                self.sentence_open = False
+
+
+# ---------------------------------------------------------------- Bóc tách
+
 def extract(path: str) -> ExtractionResult:
+    # 1) Đọc dòng của từng trang
     with fitz.open(path) as doc:
         toc = _toc_by_page(doc)
         labels: dict[int, str] = {}
@@ -362,86 +537,19 @@ def extract(path: str) -> ExtractionResult:
             pages.append(_page_lines(page, tcvn3_doc))
         page_count = doc.page_count
 
+    # 2) Bỏ phần dư thừa, nhận diện chương/mục, đánh số đoạn/câu/dòng
     boilerplate = _find_boilerplate(pages)
     use_toc = bool(toc)
-    words: list[Word] = []
-    headings: list[Heading] = []
-    chapter: str | None = None
-    section: str | None = None
-    paragraph = sentence = line_no = 0
-    sentence_open = False
+    builder = _DocumentBuilder()
     pages_with_text = 0
-
-    def apply(level: int, title: str) -> None:
-        nonlocal chapter, section
-        if level == 1:
-            chapter, section = title, None
-        else:
-            section = title
-        if headings and headings[-1].start == len(words):
-            headings[-1] = Heading(len(words), chapter, section)
-        else:
-            headings.append(Heading(len(words), chapter, section))
-
     for page_no, page_lines in enumerate(pages, start=1):
-        edges = {id(l) for l in _edge_lines(page_lines)}
-        page_lines = [l for l in page_lines if id(l) not in edges or _boilerplate_key(l.text) not in boilerplate]
-        if sum(len(l.text) for l in page_lines) >= config.MIN_CHARS_PER_PAGE:
+        page_lines = _remove_boilerplate(page_lines, boilerplate)
+        if sum(len(line.text) for line in page_lines) >= config.MIN_CHARS_PER_PAGE:
             pages_with_text += 1
         if _is_toc_page(page_lines):
-            page_lines = []  # van ap dung bookmark cua trang ben duoi
-
-        # Muc luc chi cho biet trang: tieu de xuat hien trong trang thi doi chuong/muc dung dong do,
-        # khong tim thay thi coi nhu bat dau tu dau trang
-        line_keys = [_key(l.text) for l in page_lines]
-        pending = []
-        for level, title in toc.get(page_no, []):
-            title_key = _key(title)[:40]
-            if title_key and any(k.startswith(title_key) for k in line_keys):
-                pending.append((level, title, title_key))
-            else:
-                apply(level, title)
-
-        previous_block = None
-        for i, line in enumerate(page_lines):
-            is_heading = False
-            if use_toc:
-                for heading in pending:
-                    if line_keys[i].startswith(heading[2]):
-                        apply(heading[0], heading[1])
-                        pending.remove(heading)
-                        is_heading = True
-                        break
-            elif len(line.text) <= MAX_HEADING_LEN:
-                if _is_chapter_heading(line.text):
-                    title = line.text
-                    # "CHUONG 1" thuong co ten chuong o dong ke tiep
-                    if (len(line.text.split()) <= 3 and i + 1 < len(page_lines)
-                            and len(page_lines[i + 1].text) <= MAX_HEADING_LEN):
-                        title = f"{line.text}: {page_lines[i + 1].text}"
-                    apply(1, title[:255])
-                    is_heading = True
-                elif SECTION_RE.match(line.text):
-                    apply(2, line.text[:255])
-                    is_heading = True
-
-            # Block cua PyMuPDF ~ doan van; tieu de luon tach thanh doan rieng
-            if line.block != previous_block or is_heading:
-                paragraph += 1
-                sentence_open = False
-            previous_block = None if is_heading else line.block
-            line_no += 1
-
-            for text, bbox in line.words:
-                if not sentence_open:
-                    sentence += 1
-                    sentence_open = True
-                words.append(Word(text, page_no, paragraph, sentence, line_no, bbox))
-                if SENTENCE_END_RE.search(text):
-                    sentence_open = False
-            if is_heading:
-                sentence_open = False
+            page_lines = []  # vẫn áp dụng bookmark của trang bên dưới
+        builder.add_page(page_no, page_lines, toc.get(page_no, []), use_toc)
 
     quality = pages_with_text / page_count if page_count else 0.0
-    return ExtractionResult(words=words, headings=headings, page_count=page_count,
+    return ExtractionResult(words=builder.words, headings=builder.headings, page_count=page_count,
                             quality=round(quality, 4), page_labels=labels, page_sizes=sizes)

@@ -1,16 +1,19 @@
-# Tu dung (muc 1.3 buoc 5): tu xuat hien o hau het van ban nhung khong mang y nghia phan biet.
-# Kho chu yeu la tieng Viet, da tach tu bang pyvi nen tu ghep viet dang "tuy_nhien".
-# max_df (muc 1.4) se tiep tuc cat bo cac tu qua pho bien ma danh sach nay bo sot.
+"""
+Từ dừng (XLVB mục 1.3 bước 5): từ xuất hiện ở hầu hết văn bản nhưng không mang ý nghĩa phân biệt.
+
+Kho chủ yếu là tiếng Việt, đã tách từ bằng pyvi nên từ ghép viết dạng "tuy_nhiên".
+max_df (mục 1.4) sẽ tiếp tục cắt bỏ các từ quá phổ biến mà danh sách này bỏ sót.
+"""
 
 VIETNAMESE = {
-    # Tu don: chi hu tu ngu phap. Khong dua am tiet hay dung dau tu ghep ("chi" trong "chi muc", "tu" trong
-    # "tu dien", "khong" trong "khong gian", "dieu" trong "dieu khien"...) vi pyvi khong phai luc nao cung gop
-    # duoc tu ghep, bo di se lam vo tu. Tu pho bien con lai de max_df cat.
+    # Từ đơn: chỉ hư từ ngữ pháp. Không đưa âm tiết hay đứng đầu từ ghép ("chỉ" trong "chỉ mục", "từ" trong
+    # "từ điển", "không" trong "không gian", "điều" trong "điều khiển"...) vì pyvi không phải lúc nào cũng gộp
+    # được từ ghép, bỏ đi sẽ làm vỡ từ. Từ phổ biến còn lại để max_df cắt.
     "và", "là", "của", "có", "các", "những", "được", "với", "một", "này", "đó", "kia", "ấy", "thì", "mà",
     "bị", "do", "vì", "nên", "nếu", "rằng", "nhưng", "cũng", "hoặc", "hay", "nào", "gì", "ở", "khi", "đã",
     "đang", "sẽ", "rất", "đều", "vẫn", "chưa", "rồi", "nó", "họ", "tuy", "dù", "cho", "để", "trong", "như",
     "à", "ạ", "ừ", "nhé", "thôi", "chứ",
-    # Tu ghep (dang da tach tu)
+    # Từ ghép (dạng đã tách từ)
     "tuy_nhiên", "bởi_vì", "vì_vậy", "vì_thế", "do_đó", "do_vậy", "cho_nên", "nhưng_mà", "trong_khi",
     "mặc_dù", "ngoài_ra", "chúng_ta", "chúng_tôi", "các_bạn", "như_vậy", "như_thế", "tất_cả", "một_số",
     "điều_này", "việc_này", "có_thể", "theo_đó", "sau_đó", "trước_đó", "khi_đó", "lúc_đó", "bên_cạnh",
@@ -18,7 +21,7 @@ VIETNAMESE = {
     "cũng_như", "nhằm", "để_mà", "sao_cho", "thực_sự", "hầu_hết", "đặc_biệt", "những_gì", "bao_gồm",
 }
 
-# Tu tieng Anh xen lan trong tai lieu chuyen nganh
+# Từ tiếng Anh xen lẫn trong tài liệu chuyên ngành
 ENGLISH = {
     "a", "an", "the", "and", "or", "but", "if", "then", "else", "of", "to", "in", "on", "at", "by", "for",
     "with", "about", "into", "through", "from", "up", "down", "out", "over", "under", "again", "here",

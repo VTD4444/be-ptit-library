@@ -2,7 +2,7 @@ from app.pdf_extract import _clean, _has_real_space, _is_phantom_space
 
 
 def test_clean_dotless_i_with_acute_becomes_i():
-    # LaTeX: "phân tích" duoc ghi thanh "t" + "ı" (U+0131) + dau sac rieng
+    # LaTeX: "phân tích" được ghi thành "t" + "ı" (U+0131) + dấu sắc rời
     assert _clean("phân tı́ch") == "phân tích"
 
 
@@ -11,12 +11,12 @@ def test_clean_rejoins_mark_after_space():
 
 
 def test_space_overlapping_next_char_is_phantom():
-    # Toa do lay tu PDF that: dau cach [533.9, 536.0], chu "t" bat dau tai 533.9
+    # Toạ độ lấy từ PDF thật: dấu cách [533.9, 536.0], chữ "t" bắt đầu tại 533.9
     assert _is_phantom_space((533.9, 0, 536.0, 10), (528.0, 0, 533.9, 10), (533.9, 0, 537.2, 10), 12.0)
 
 
 def test_space_inside_previous_glyph_is_phantom():
-    # "ơ" [247.0, 253.4], dau cach [251.6, 253.5] nam de len chinh chu "ơ"
+    # "ơ" [247.0, 253.4], dấu cách [251.6, 253.5] nằm đè lên chính chữ "ơ"
     assert _is_phantom_space((251.6, 0, 253.5, 10), (247.0, 0, 253.4, 10), (254.0, 0, 260.0, 10), 12.0)
 
 
@@ -29,7 +29,7 @@ def _ch(c, x0, x1):
 
 
 def test_line_with_wide_space_has_real_space():
-    # Toa do that tu "Sổ Tay Luật Sư": "trấ n" (dau cach rong 0) roi " nơ" (dau cach that)
+    # Toạ độ thật từ "Sổ Tay Luật Sư": "trấ n" (dấu cách rộng 0) rồi " nơ" (dấu cách thật)
     line = [_ch("ấ", 80.71, 86.24), _ch(" ", 86.33, 89.44), _ch("n", 86.33, 92.56),
             _ch(" ", 92.44, 95.55), _ch("n", 95.68, 101.91)]
     assert _has_real_space(line)
