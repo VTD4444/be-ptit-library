@@ -1092,6 +1092,18 @@ public class CirculationServiceImpl implements CirculationService {
         hold.setCancelReason("Quá hạn nhận sách đặt trước");
         holdQueueRepository.save(hold);
 
+        // Báo cho bạn đọc biết lượt giữ đã bị huỷ vì quá hạn nhận
+        notificationService.queueNotification(
+                hold.getUser().getId(),
+                null,
+                hold.getId(),
+                "IN_APP",
+                "HOLD_EXPIRED",
+                String.format("Lượt đặt trước tài liệu \"%s\" đã bị huỷ vì quá hạn nhận sách (%s).",
+                        document != null ? document.getTitle() : "",
+                        hold.getPickupDeadline() != null ? toLocalDate(hold.getPickupDeadline()) : "")
+        );
+
         // Chi nhuong ban sach khi no van dang duoc giu (thu thu co the da doi trang thai thu cong)
         if (reservedCopy != null
                 && PhysicalCopyStatus.RESERVED.name().equalsIgnoreCase(reservedCopy.getStatus())) {
