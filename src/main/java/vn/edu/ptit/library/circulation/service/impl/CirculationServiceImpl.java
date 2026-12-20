@@ -128,16 +128,7 @@ public class CirculationServiceImpl implements CirculationService {
 
         List<String> warnings = new ArrayList<>();
 
-        // Kiem tra cong no chua thanh toan de dua ra canh bao cho Thu thu
-        List<CirculationFine> unpaidFines = circulationFineRepository
-                .findByUserIdAndStatusOrderByCreatedAtDesc(user.getId(), FineStatus.UNPAID.name());
-        if (!unpaidFines.isEmpty()) {
-            long totalUnpaid = unpaidFines.stream()
-                    .mapToLong(f -> f.getFineAmount() != null ? f.getFineAmount() : 0L)
-                    .sum();
-            warnings.add(String.format("Lưu ý: Bạn đọc đang có %d khoản phạt chưa thanh toán (Tổng: %,d VNĐ)",
-                    unpaidFines.size(), totalUnpaid));
-        }
+        assertNoUnpaidFines(user, "mượn");
 
         User librarian = SecurityUtils.getCurrentUserDetails()
                 .flatMap(u -> userRepository.findById(u.getId()))
@@ -226,11 +217,12 @@ public class CirculationServiceImpl implements CirculationService {
             int maxLoans = policy.getMaxLoans();
             int loanDays = policy.getLoanDays();
 
+            // Nội quy: không được giữ quá số cuốn tối đa của chính sách
             currentActiveLoans++;
             if (currentActiveLoans > maxLoans) {
-                warnings.add(String.format(
-                        "Cảnh báo: Bạn đọc mượn vượt quá số lượng tối đa theo quy định (%d/%d cuốn) tại mã vạch %s",
-                        currentActiveLoans, maxLoans, barcode));
+                throw new AppException(ErrorCode.LOAN_LIMIT_EXCEEDED, String.format(
+                        "Bạn đọc đã đạt số lượng mượn tối đa theo quy định (%d cuốn), không thể mượn thêm %s",
+                        maxLoans, barcode));
             }
 
             OffsetDateTime dueDate = now.plusDays(loanDays);
@@ -303,7 +295,7 @@ public class CirculationServiceImpl implements CirculationService {
 
         long overdueDays = 0;
         if (circulation.getDueDate() != null && now.isAfter(circulation.getDueDate())) {
-            overdueDays = ChronoUnit.DAYS.between(circulation.getDueDate().toLocalDate(), now.toLocalDate());
+            overdueDays = ChronoUnit.DAYS.between(toLocalDate(circulation.getDueDate()), now.toLocalDate());
             if (overdueDays <= 0) {
                 overdueDays = 1;
             }
@@ -596,6 +588,7 @@ public class CirculationServiceImpl implements CirculationService {
         if (circulation.getDueDate() != null && now.isAfter(circulation.getDueDate())) {
             throw new AppException(ErrorCode.CANNOT_RENEW_OVERDUE);
         }
+        assertNoUnpaidFines(circulation.getUser(), "gia hạn");
 
         PhysicalCopy copy = circulation.getPhysicalCopy();
         Document document = copy.getDocument();
@@ -720,6 +713,26 @@ public class CirculationServiceImpl implements CirculationService {
         return PageRequest.of(request.getPage(), request.getSize(), sort);
     }
 
+    /** Nội quy: còn nợ phạt thì tạm dừng quyền mượn / gia hạn / đặt trước cho đến khi thanh toán. */
+    private void assertNoUnpaidFines(User user, String action) {
+        List<CirculationFine> unpaidFines = circulationFineRepository
+                .findByUserIdAndStatusOrderByCreatedAtDesc(user.getId(), FineStatus.UNPAID.name());
+        if (unpaidFines.isEmpty()) {
+            return;
+        }
+        long totalUnpaid = unpaidFines.stream()
+                .mapToLong(f -> f.getFineAmount() != null ? f.getFineAmount() : 0L)
+                .sum();
+        throw new AppException(ErrorCode.UNPAID_FINES, String.format(
+                "Bạn đọc đang có %d khoản phạt chưa thanh toán (Tổng: %,d VNĐ), cần thanh toán trước khi %s",
+                unpaidFines.size(), totalUnpaid, action));
+    }
+
+    /** Ngày theo múi giờ máy chủ: DB trả thời điểm ở UTC, phải đổi về cùng múi giờ với now() trước khi so ngày. */
+    private static LocalDate toLocalDate(OffsetDateTime time) {
+        return time.atZoneSameInstant(ZoneId.systemDefault()).toLocalDate();
+    }
+
     private OffsetDateTime toStartOfDay(LocalDate date) {
         if (date == null) {
             return null;
@@ -822,6 +835,8 @@ public class CirculationServiceImpl implements CirculationService {
         if (user.getCardExpiry() != null && user.getCardExpiry().isBefore(now)) {
             throw new AppException(ErrorCode.USER_CARD_EXPIRED);
         }
+
+        assertNoUnpaidFines(user, "đặt trước");
 
         // Khoa bi quan tren Document de tuan tu hoa tranh chap khi nhieu nguoi cung giu/muon cuon cuoi cung
         Document document = documentRepository.findByIdForUpdate(request.getDocumentId())
@@ -1231,7 +1246,7 @@ public class CirculationServiceImpl implements CirculationService {
                 .map(c -> {
                     long overdueDays = 0;
                     if (c.getDueDate() != null && now.isAfter(c.getDueDate())) {
-                        overdueDays = Math.max(1, ChronoUnit.DAYS.between(c.getDueDate().toLocalDate(), now.toLocalDate()));
+                        overdueDays = Math.max(1, ChronoUnit.DAYS.between(toLocalDate(c.getDueDate()), now.toLocalDate()));
                     }
                     PenaltyType overdue = penaltyTypeRepository.findByCode("OVERDUE").orElse(null);
                     long unitPrice = overdue != null && overdue.getUnitPrice() != null ? overdue.getUnitPrice() : 5000L;

@@ -160,7 +160,7 @@ class CirculationServiceTest {
     }
 
     @Test
-    void borrowBooks_shouldReturnWarningWhenExceedingMaxLoans() {
+    void borrowBooks_shouldRejectWhenExceedingMaxLoans() {
         when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
         when(userRepository.findById(librarian.getId())).thenReturn(Optional.of(librarian));
         when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
@@ -173,23 +173,31 @@ class CirculationServiceTest {
                 reader.getId(), document.getId(), HoldStatus.WAITING.name())).thenReturn(Optional.empty());
         when(loanPolicyRepository.findByUserTypeAndDocType("STUDENT", "TEXTBOOK"))
                 .thenReturn(Optional.of(readerPolicy));
-        when(circulationRepository.save(any(Circulation.class))).thenAnswer(inv -> {
-            Circulation c = inv.getArgument(0);
-            c.setId(101L);
-            return c;
-        });
 
         BorrowRequestDto request = BorrowRequestDto.builder()
                 .userCode("B21DCCN001")
                 .barcodes(List.of("893524480001"))
                 .build();
 
-        BorrowResponseDto response = circulationService.borrowBooks(request);
+        AppException ex = assertThrows(AppException.class, () -> circulationService.borrowBooks(request));
+        assertEquals(ErrorCode.LOAN_LIMIT_EXCEEDED, ex.getErrorCode());
+        verify(circulationRepository, never()).save(any(Circulation.class));
+    }
 
-        assertEquals(1, response.getTotalBorrowed());
-        assertEquals(3L, response.getCurrentActiveLoans());
-        assertFalse(response.getWarnings().isEmpty());
-        assertEquals(PhysicalCopyStatus.BORROWED.name(), copy1.getStatus());
+    @Test
+    void borrowBooks_shouldRejectWhenReaderHasUnpaidFines() {
+        when(userRepository.findByUserCode("B21DCCN001")).thenReturn(Optional.of(reader));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(List.of(CirculationFine.builder().fineAmount(10000L).status(FineStatus.UNPAID.name()).build()));
+
+        BorrowRequestDto request = BorrowRequestDto.builder()
+                .userCode("B21DCCN001")
+                .barcodes(List.of("893524480001"))
+                .build();
+
+        AppException ex = assertThrows(AppException.class, () -> circulationService.borrowBooks(request));
+        assertEquals(ErrorCode.UNPAID_FINES, ex.getErrorCode());
+        verify(circulationRepository, never()).save(any(Circulation.class));
     }
 
     @Test
@@ -798,6 +806,19 @@ class CirculationServiceTest {
         assertNotNull(response.getReadyDate());
         assertNotNull(response.getPickupDeadline());
         assertEquals(PhysicalCopyStatus.RESERVED.name(), copy1.getStatus());
+    }
+
+    @Test
+    void placeHold_whenReaderHasUnpaidFines_shouldReject() {
+        loginAsReader();
+        when(userRepository.findById(reader.getId())).thenReturn(Optional.of(reader));
+        when(circulationFineRepository.findByUserIdAndStatusOrderByCreatedAtDesc(reader.getId(), FineStatus.UNPAID.name()))
+                .thenReturn(List.of(CirculationFine.builder().fineAmount(10000L).status(FineStatus.UNPAID.name()).build()));
+
+        AppException ex = assertThrows(AppException.class,
+                () -> circulationService.placeHold(HoldRequestDto.builder().documentId(document.getId()).build()));
+        assertEquals(ErrorCode.UNPAID_FINES, ex.getErrorCode());
+        verify(holdQueueRepository, never()).save(any(HoldQueue.class));
     }
 
     @Test
