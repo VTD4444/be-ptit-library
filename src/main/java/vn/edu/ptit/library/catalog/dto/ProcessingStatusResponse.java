@@ -21,7 +21,7 @@ public class ProcessingStatusResponse {
 
     // QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED
     private String status;
-    // Cho, Dang chay, Xong, Loi, Da huy
+    // Chờ, Đang chạy, Xong, Lỗi, Đã huỷ
     private String statusLabel;
 
     // PENDING, PROCESSING, INDEXED, LOW_QUALITY, FAILED

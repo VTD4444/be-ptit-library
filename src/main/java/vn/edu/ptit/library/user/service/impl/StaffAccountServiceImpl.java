@@ -22,8 +22,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Tai khoan nhan vien (LIBRARIAN, ADMIN) do quan tri vien tao va phan quyen.
- * Ban doc tu dang ky qua /api/auth, khong tao o day.
+ * Tài khoản nhân viên (LIBRARIAN, ADMIN) do quản trị viên tạo và phân quyền.
+ * Bạn đọc tự đăng ký qua /api/auth, không tạo ở đây.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,7 +37,9 @@ public class StaffAccountServiceImpl implements StaffAccountService {
 
     @Override
     public List<UserDto> listStaff() {
-        return userRepository.findByRoleInOrderByRoleAscFullNameAsc(STAFF_ROLES).stream().map(this::toDto).toList();
+        return userRepository.findByRoleInOrderByRoleAscFullNameAsc(STAFF_ROLES).stream()
+                .map(this::toDto)
+                .toList();
     }
 
     @Override
@@ -50,9 +52,8 @@ public class StaffAccountServiceImpl implements StaffAccountService {
         if (userRepository.findByEmailIgnoreCase(request.email()).isPresent()) {
             throw new AppException(ErrorCode.DUPLICATE_RESOURCE, "Email đã được dùng cho tài khoản khác");
         }
-        Department department = request.departmentId() == null ? null
-                : departmentRepository.findById(request.departmentId()).orElseThrow(() ->
-                        new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy đơn vị"));
+        Department department = findDepartment(request.departmentId());
+
         User user = User.builder()
                 .userCode(request.userCode())
                 .fullName(request.fullName())
@@ -75,8 +76,10 @@ public class StaffAccountServiceImpl implements StaffAccountService {
         if (user.getId().equals(SecurityUtils.getCurrentUserIdOrThrow())) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Không thể tự đổi vai trò của chính mình");
         }
+        // Luôn phải còn ít nhất một quản trị viên đang hoạt động
         boolean demotingAdmin = UserRole.ADMIN.name().equalsIgnoreCase(user.getRole()) && request.role() != UserRole.ADMIN;
-        if (demotingAdmin && UserStatus.ACTIVE.name().equalsIgnoreCase(user.getStatus())
+        boolean isActive = UserStatus.ACTIVE.name().equalsIgnoreCase(user.getStatus());
+        if (demotingAdmin && isActive
                 && userRepository.countByRoleAndStatus(UserRole.ADMIN.name(), UserStatus.ACTIVE.name()) <= 1) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Không thể hạ quyền quản trị viên đang hoạt động cuối cùng");
         }
@@ -96,6 +99,7 @@ public class StaffAccountServiceImpl implements StaffAccountService {
     @Transactional
     public void changeOwnPassword(UUID userId, StaffAccountRequests.ChangeOwnPassword request) {
         User user = userRepository.findById(userId).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        // Tài khoản SSO không có mật khẩu thư viện để đổi
         if (user.getPasswordHash() == null || user.getPasswordHash().isBlank()) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Tài khoản đăng nhập bằng Microsoft, không có mật khẩu thư viện");
         }
@@ -109,6 +113,16 @@ public class StaffAccountServiceImpl implements StaffAccountService {
         userRepository.save(user);
     }
 
+    /** Đơn vị theo id (null nếu không chọn đơn vị). */
+    private Department findDepartment(Long departmentId) {
+        if (departmentId == null) {
+            return null;
+        }
+        return departmentRepository.findById(departmentId).orElseThrow(() ->
+                new AppException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy đơn vị"));
+    }
+
+    /** Người dùng theo id, phải là nhân viên (LIBRARIAN hoặc ADMIN). */
     private User findStaff(UUID id) {
         User user = userRepository.findById(id).orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
         if (!STAFF_ROLES.contains(String.valueOf(user.getRole()).toUpperCase())) {

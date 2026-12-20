@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Tra cuu nhanh mot ban sach theo ma vach tai quay luu thong (GET /api/circulation/copies/{barcode}).
+ * Tra cứu nhanh một bản sách theo mã vạch tại quầy lưu thông (GET /api/circulation/copies/{barcode}).
  */
 @Getter
 @Setter
@@ -26,7 +26,7 @@ public class CopyLookupDto {
     private String shelfLocation;
     /** AVAILABLE, BORROWED, RESERVED, DAMAGED, LOST, ... */
     private String status;
-    /** true = Sach muon (phong muon); false = Sach doc tai cho (phong doc). */
+    /** true = Sách mượn (phòng mượn); false = Sách đọc tại chỗ (phòng đọc). */
     private Boolean isBorrowable;
 
     private UUID documentId;
@@ -35,9 +35,9 @@ public class CopyLookupDto {
     private String docType;
     private Integer publicationYear;
 
-    /** Luot muon dang mo cua ban sach (neu co). */
+    /** Lượt mượn đang mở của bản sách (nếu có). */
     private ActiveLoan activeLoan;
-    /** Luot dat truoc dang giu ban sach nay (status = RESERVED). */
+    /** Lượt đặt trước đang giữ bản sách này (status = RESERVED). */
     private ReservedHold reservedFor;
 
     @Getter
@@ -53,7 +53,7 @@ public class CopyLookupDto {
         private OffsetDateTime dueDate;
         private int renewalsCount;
         private long overdueDays;
-        /** Phi qua han du kien neu tra ngay bay gio. */
+        /** Phí quá hạn dự kiến nếu trả ngay bây giờ. */
         private long estimatedOverdueFine;
     }
 

@@ -55,6 +55,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DigitalCopyServiceImpl implements DigitalCopyService {
 
+    // Mọi tệp PDF đều bắt đầu bằng chữ ký "%PDF-"
     private static final byte[] PDF_MAGIC = "%PDF-".getBytes(StandardCharsets.US_ASCII);
 
     private final DigitalCopyRepository digitalCopyRepository;
@@ -66,6 +67,10 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
     private final BackgroundJobRepository backgroundJobRepository;
     private final ApplicationEventPublisher eventPublisher;
 
+    /**
+     * Lưu tệp PDF thành bản số hiện hành mới của tài liệu và xếp hàng tiến trình bóc tách + chỉ mục.
+     * Nếu giao dịch rollback thì tệp vừa lưu bị xoá.
+     */
     @Override
     @Transactional
     public DigitalCopyUploadResponse uploadPdf(UUID documentId, MultipartFile file, String version) throws IOException {
@@ -75,7 +80,7 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
         validatePdf(file);
 
         String hash = storageService.calculateSha256(file);
-        // Ban bi boc tach loi (FAILED) khong tinh la trung: cho phep tai lai cung tep de chay lai
+        // Bản bị bóc tách lỗi (FAILED) không tính là trùng: cho phép tải lại cùng tệp để chạy lại
         if (digitalCopyRepository.existsByDocumentIdAndFileHashAndProcessingStatusNot(
                 documentId, hash, DigitalProcessingStatus.FAILED.name())) {
             throw new AppException(ErrorCode.DUPLICATE_RESOURCE, "Tệp PDF này đã được tải lên cho tài liệu");
@@ -84,7 +89,7 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
         String relativePath = storageService.storePdf(file, "docs/" + documentId);
         deleteFileOnRollback(relativePath);
 
-        // Dat cac ban cu ve isCurrent = false
+        // Đặt các bản cũ về isCurrent = false
         digitalCopyRepository.findByDocumentIdAndIsCurrentTrue(documentId).ifPresent(oldCopy -> {
             oldCopy.setIsCurrent(false);
             digitalCopyRepository.save(oldCopy);
@@ -106,16 +111,12 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
                 .uploadedBy(currentUser)
                 .build());
 
-        Long searchConfigId = searchVectorConfigRepository.findByIsActiveTrue()
-                .map(SearchVectorConfig::getId)
-                .orElse(null);
-
-        // Python Worker chay cung may chu nen nhan duong dan tuyet doi toi tep PDF
+        // Python Worker chạy cùng máy chủ nên nhận đường dẫn tuyệt đối tới tệp PDF
         BackgroundJob job = indexingJobService.enqueuePdfIndexingJob(
                 digitalCopy.getId(),
                 documentId,
                 storageService.resolveAbsolutePath(relativePath).toString(),
-                searchConfigId);
+                activeSearchConfigId());
 
         return DigitalCopyUploadResponse.builder()
                 .digitalCopyId(digitalCopy.getId())
@@ -193,31 +194,50 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
     @Override
     @Transactional(readOnly = true)
     public DigitalProcessingListResponse listForProcessing(String status, String keyword, int page, int size) {
-        List<String> statuses;
-        if (StringUtils.hasText(status)) {
-            try {
-                statuses = List.of(DigitalProcessingStatus.valueOf(status.trim().toUpperCase()).name());
-            } catch (IllegalArgumentException ex) {
-                throw new AppException(ErrorCode.INVALID_REQUEST, "Trạng thái xử lý không hợp lệ: " + status);
-            }
-        } else {
-            statuses = Arrays.stream(DigitalProcessingStatus.values()).map(Enum::name).toList();
-        }
+        List<String> statuses = parseStatusFilter(status);
         String pattern = "%" + (StringUtils.hasText(keyword) ? keyword.trim().toLowerCase() : "") + "%";
+        // Trang >= 0, cỡ trang trong [1, 100], bản mới tải lên trước
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
 
         Page<DigitalCopy> copies = digitalCopyRepository.searchForProcessing(statuses, pattern, pageable);
+        Map<UUID, BackgroundJob> latestJobs = latestJobsByCopy(copies.getContent());
 
-        // Tien trinh gan nhat cua tung ban so (id lon nhat)
-        Map<UUID, BackgroundJob> latestJobs = new HashMap<>();
-        List<UUID> ids = copies.getContent().stream().map(DigitalCopy::getId).toList();
-        if (!ids.isEmpty()) {
-            for (BackgroundJob job : backgroundJobRepository.findByJobTypeAndTargetIdIn(IndexingJobService.PDF_INDEXING_JOB_TYPE, ids)) {
-                latestJobs.merge(job.getTargetId(), job, (a, b) -> a.getId() >= b.getId() ? a : b);
-            }
+        return DigitalProcessingListResponse.builder()
+                .statusCounts(countByStatus())
+                .page(PageResponse.from(copies, copy -> toProcessingItem(copy, latestJobs.get(copy.getId()))))
+                .build();
+    }
+
+    /** Trạng thái cần lọc: một trạng thái cụ thể, hoặc tất cả nếu bỏ trống. */
+    private static List<String> parseStatusFilter(String status) {
+        if (!StringUtils.hasText(status)) {
+            return Arrays.stream(DigitalProcessingStatus.values()).map(Enum::name).toList();
         }
+        try {
+            return List.of(DigitalProcessingStatus.valueOf(status.trim().toUpperCase()).name());
+        } catch (IllegalArgumentException ex) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Trạng thái xử lý không hợp lệ: " + status);
+        }
+    }
 
+    /** Tiến trình gần nhất của từng bản số (id lớn nhất). */
+    private Map<UUID, BackgroundJob> latestJobsByCopy(List<DigitalCopy> copies) {
+        Map<UUID, BackgroundJob> latestJobs = new HashMap<>();
+        List<UUID> ids = copies.stream().map(DigitalCopy::getId).toList();
+        if (ids.isEmpty()) {
+            return latestJobs;
+        }
+        List<BackgroundJob> jobs = backgroundJobRepository.findByJobTypeAndTargetIdIn(
+                IndexingJobService.PDF_INDEXING_JOB_TYPE, ids);
+        for (BackgroundJob job : jobs) {
+            latestJobs.merge(job.getTargetId(), job, (a, b) -> a.getId() >= b.getId() ? a : b);
+        }
+        return latestJobs;
+    }
+
+    /** Số bản số theo từng trạng thái trên toàn hệ thống; trạng thái không có bản nào = 0. */
+    private Map<String, Long> countByStatus() {
         Map<String, Long> counts = new LinkedHashMap<>();
         for (DigitalProcessingStatus s : DigitalProcessingStatus.values()) {
             counts.put(s.name(), 0L);
@@ -227,13 +247,10 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
                 counts.put(String.valueOf(row[0]), ((Number) row[1]).longValue());
             }
         }
-
-        return DigitalProcessingListResponse.builder()
-                .statusCounts(counts)
-                .page(PageResponse.from(copies, copy -> toProcessingItem(copy, latestJobs.get(copy.getId()))))
-                .build();
+        return counts;
     }
 
+    /** Chạy lại bóc tách cho bản số đang FAILED hoặc LOW_QUALITY (tệp gốc phải còn trên máy chủ). */
     @Override
     @Transactional
     public DigitalProcessingItemDto reprocess(UUID digitalCopyId) {
@@ -250,14 +267,19 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
                     "Không tìm thấy tệp PDF trên máy chủ, hãy tải lại tệp cho tài liệu này");
         }
 
-        Long searchConfigId = searchVectorConfigRepository.findByIsActiveTrue()
-                .map(SearchVectorConfig::getId)
-                .orElse(null);
+        Long searchConfigId = activeSearchConfigId();
         copy.setProcessingStatus(DigitalProcessingStatus.PENDING.name());
         digitalCopyRepository.save(copy);
         BackgroundJob job = indexingJobService.enqueuePdfIndexingJob(
                 copy.getId(), copy.getDocument().getId(), absolute.toString(), searchConfigId);
         return toProcessingItem(copy, job);
+    }
+
+    /** Cấu hình chỉ mục đang bật (null nếu chưa có). */
+    private Long activeSearchConfigId() {
+        return searchVectorConfigRepository.findByIsActiveTrue()
+                .map(SearchVectorConfig::getId)
+                .orElse(null);
     }
 
     private DigitalProcessingItemDto toProcessingItem(DigitalCopy copy, BackgroundJob job) {
@@ -285,6 +307,7 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
                 .build();
     }
 
+    /** Tệp phải có đuôi .pdf, không rỗng và bắt đầu bằng chữ ký %PDF-. */
     private void validatePdf(MultipartFile file) throws IOException {
         String filename = file.getOriginalFilename();
         if (file.isEmpty() || filename == null || !filename.toLowerCase().endsWith(".pdf")) {
@@ -297,6 +320,7 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
         }
     }
 
+    /** Xoá tệp đã lưu nếu giao dịch hiện tại bị rollback, tránh tệp mồ côi trong storage. */
     private void deleteFileOnRollback(String relativePath) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
@@ -311,11 +335,12 @@ public class DigitalCopyServiceImpl implements DigitalCopyService {
         });
     }
 
+    /** Nhãn tiếng Việt của trạng thái tiến trình. */
     private static String toStatusLabel(String status) {
         if (status == null) {
             return null;
         }
-        // Python Worker cung ghi cot status: gia tri la khong lam hong API tra cuu
+        // Python Worker cũng ghi cột status: giá trị lạ không làm hỏng API tra cứu
         JobStatus jobStatus;
         try {
             jobStatus = JobStatus.valueOf(status);

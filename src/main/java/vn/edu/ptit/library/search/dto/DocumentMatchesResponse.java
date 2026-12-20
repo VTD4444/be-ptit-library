@@ -24,8 +24,8 @@ public class DocumentMatchesResponse {
     private List<Match> matches;
 
     /**
-     * Mot doan khop: cac chunk goi nhau (overlap) da duoc gop thanh mot khoang tu thong nhat,
-     * nen moi vi tri chi xuat hien mot lan du nam trong vung goi cua hai chunk.
+     * Một đoạn khớp: các chunk gối nhau (overlap) đã được gộp thành một khoảng từ thống nhất,
+     * nên mỗi vị trí chỉ xuất hiện một lần dù nằm trong vùng gối của hai chunk.
      */
     @Getter
     @Setter
@@ -39,12 +39,12 @@ public class DocumentMatchesResponse {
         private Integer pageEnd;
         private String chapter;
         private String section;
-        // Khoang tu [wordStart, wordEnd) cua doan trong dong tu chuan cua ban so
+        // Khoảng từ [wordStart, wordEnd) của đoạn trong dòng từ chuẩn của bản số
         private Integer wordStart;
         private Integer wordEnd;
         private String snippet;
 
-        // Vi tri chinh xac tung tu/cum tu khop (trang, doan, cau, toa do) de highlight khi doc
+        // Vị trí chính xác từng từ/cụm từ khớp (trang, đoạn, câu, toạ độ) để highlight khi đọc
         private List<TextLocationDto> locations;
     }
 }

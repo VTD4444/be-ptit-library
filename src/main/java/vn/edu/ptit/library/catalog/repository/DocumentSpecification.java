@@ -11,6 +11,10 @@ import vn.edu.ptit.library.catalog.entity.DocumentDepartment;
 
 import java.util.UUID;
 
+/**
+ * Điều kiện lọc tài liệu cho tra cứu thư mục (JPA Specification).
+ * Mỗi hàm trả về null khi tham số trống, nghĩa là không lọc theo tiêu chí đó.
+ */
 public final class DocumentSpecification {
 
     private DocumentSpecification() {
@@ -26,6 +30,7 @@ public final class DocumentSpecification {
                 .and(hasDepartment(filter.getDepartmentId()));
     }
 
+    /** Từ khoá khớp (không phân biệt hoa thường) nhan đề, ISBN hoặc tên một tác giả. */
     public static Specification<Document> hasKeyword(String keyword) {
         if (!StringUtils.hasText(keyword)) {
             return null;
@@ -86,6 +91,7 @@ public final class DocumentSpecification {
         };
     }
 
+    /** Có tác giả mà tên chứa chuỗi đã cho. */
     public static Specification<Document> hasAuthorName(String authorName) {
         if (!StringUtils.hasText(authorName)) {
             return null;

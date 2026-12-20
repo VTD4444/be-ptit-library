@@ -47,7 +47,7 @@ public class SearchServiceImpl implements SearchService {
     private static final String MODE_TFIDF = "TFIDF";
     private static final String MODE_KEYWORD_ONLY = "KEYWORD_ONLY";
     private static final Set<String> WORKER_SEARCH_MODES = Set.of("tfidf", "vector", "hybrid");
-    // Trich doan Python tra ve da duoc cat quanh vung khop; o day chi escape + boc <mark>
+    // Trích đoạn Python trả về đã được cắt quanh vùng khớp; ở đây chỉ escape + bọc <mark>
     private static final int SNIPPET_MAX_CHARS = 1000;
     private static final int FALLBACK_SNIPPET_CHARS = 300;
     private static final int MAX_MATCHES_PER_DOCUMENT = 50;
@@ -62,13 +62,13 @@ public class SearchServiceImpl implements SearchService {
     private final ContentSearchRepository contentSearchRepository;
     private final DocumentRepository documentRepository;
 
-    // Nguong cosine TF-IDF toi thieu de coi la khop
+    // Ngưỡng cosine TF-IDF tối thiểu để coi là khớp
     @Value("${app.search.min-score:0.05}")
     private double minScore;
 
     /**
-     * Mot doan van ban khop: tu Python Worker (cac chunk goi nhau da gop, co vi tri chinh xac)
-     * hoac tu Full-Text Search du phong (mot chunk, chi biet trang).
+     * Một đoạn văn bản khớp: từ Python Worker (các chunk gối nhau đã gộp, có vị trí chính xác)
+     * hoặc từ Full-Text Search dự phòng (một chunk, chỉ biết trang).
      */
     private record Passage(UUID documentId, DocumentSummary document, UUID digitalCopyId, List<UUID> chunkIds,
                            double score, Integer pageStart, Integer pageEnd, String chapter, String section,
@@ -76,36 +76,40 @@ public class SearchServiceImpl implements SearchService {
                            List<TextLocationDto> locations) {
     }
 
+    /** Kết quả xếp hạng: các đoạn khớp, chế độ thực sự đã dùng, truy vấn có phải Boolean không. */
     private record Ranking(List<Passage> passages, String mode, boolean booleanQuery) {
     }
 
     @Override
     public List<ContentSearchResultDto> searchContent(ContentSearchRequest request) {
         String query = SearchTextUtils.normalize(request.getQuery());
-        // bestPerDocument = true: moi tai lieu chi lay doan khop nhat, tranh nhieu the cung mot tai lieu
+        // bestPerDocument = true: mỗi tài liệu chỉ lấy đoạn khớp nhất, tránh nhiều thẻ cùng một tài liệu
         List<Passage> results = rank(query, SearchTextUtils.extractTerms(query), null, null, true,
                 request.getLimit(), MAX_LOCATIONS_PER_RESULT, request.getSearchMode()).passages();
 
-        // Tinh maxScore de ghi nhan lich su va phat hien truy van khong ket qua (Muc 2.4 & 2.5)
+        // Tính maxScore để ghi nhận lịch sử và phát hiện truy vấn không kết quả (Mục 2.4 & 2.5)
         logSearch(request.getQuery(), results.isEmpty() ? 0.0 : results.get(0).score(), results.size());
 
-        return results.stream().map(r -> {
-            List<PhysicalCopy> copies = physicalCopyRepository.findAvailableBorrowableCopiesByDocumentId(r.documentId());
-            String shelfLocation = copies.isEmpty() ? null : copies.get(0).getShelfLocation();
+        return results.stream().map(this::toContentResult).toList();
+    }
 
-            return ContentSearchResultDto.builder()
-                    .documentId(r.documentId())
-                    .documentTitle(r.document().title())
-                    .chunkId(r.chunkIds().isEmpty() ? null : r.chunkIds().get(0))
-                    .chunkText(r.snippet())
-                    .pageNumber(r.pageStart())
-                    .chapter(r.chapter())
-                    .section(r.section())
-                    .relevanceScore(r.score())
-                    .availablePhysicalCopies(copies.size())
-                    .shelfLocation(shelfLocation)
-                    .build();
-        }).toList();
+    /** Kết quả tìm kiếm nội dung kèm số bản giấy còn mượn được và vị trí kệ của bản đầu tiên. */
+    private ContentSearchResultDto toContentResult(Passage passage) {
+        List<PhysicalCopy> copies = physicalCopyRepository.findAvailableBorrowableCopiesByDocumentId(passage.documentId());
+        String shelfLocation = copies.isEmpty() ? null : copies.get(0).getShelfLocation();
+
+        return ContentSearchResultDto.builder()
+                .documentId(passage.documentId())
+                .documentTitle(passage.document().title())
+                .chunkId(passage.chunkIds().isEmpty() ? null : passage.chunkIds().get(0))
+                .chunkText(passage.snippet())
+                .pageNumber(passage.pageStart())
+                .chapter(passage.chapter())
+                .section(passage.section())
+                .relevanceScore(passage.score())
+                .availablePhysicalCopies(copies.size())
+                .shelfLocation(shelfLocation)
+                .build();
     }
 
     @Override
@@ -115,6 +119,7 @@ public class SearchServiceImpl implements SearchService {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Câu truy vấn không được để trống");
         }
         List<String> terms = SearchTextUtils.extractTerms(query);
+        // Bộ lọc theo thuộc tính tài liệu (trường trống = không lọc)
         DocumentFilter filter = new DocumentFilter(
                 blankToNull(request.getLanguage()),
                 blankToNull(request.getDocType()),
@@ -132,22 +137,26 @@ public class SearchServiceImpl implements SearchService {
                 .searchMode(ranking.mode())
                 .booleanQuery(ranking.booleanQuery())
                 .highlightTerms(terms)
-                .results(hits.stream().map(hit -> SmartSearchResponse.Item.builder()
-                        .documentId(hit.documentId())
-                        .title(hit.document().title())
-                        .docType(hit.document().docType())
-                        .language(hit.document().language())
-                        .publicationYear(hit.document().publicationYear())
-                        .matchScore(toPercent(hit.score()))
-                        .snippet(snippetHtml(hit, terms))
-                        .digitalCopyId(hit.digitalCopyId())
-                        .chunkIds(hit.chunkIds())
-                        .pageNumber(hit.pageStart())
-                        .pageEnd(hit.pageEnd())
-                        .chapter(hit.chapter())
-                        .section(hit.section())
-                        .locations(hit.locations())
-                        .build()).toList())
+                .results(hits.stream().map(hit -> toSmartItem(hit, terms)).toList())
+                .build();
+    }
+
+    private static SmartSearchResponse.Item toSmartItem(Passage hit, List<String> terms) {
+        return SmartSearchResponse.Item.builder()
+                .documentId(hit.documentId())
+                .title(hit.document().title())
+                .docType(hit.document().docType())
+                .language(hit.document().language())
+                .publicationYear(hit.document().publicationYear())
+                .matchScore(toPercent(hit.score()))
+                .snippet(snippetHtml(hit, terms))
+                .digitalCopyId(hit.digitalCopyId())
+                .chunkIds(hit.chunkIds())
+                .pageNumber(hit.pageStart())
+                .pageEnd(hit.pageEnd())
+                .chapter(hit.chapter())
+                .section(hit.section())
+                .locations(hit.locations())
                 .build();
     }
 
@@ -161,8 +170,9 @@ public class SearchServiceImpl implements SearchService {
             throw new AppException(ErrorCode.DOCUMENT_NOT_FOUND);
         }
         List<String> terms = SearchTextUtils.extractTerms(query);
-        Ranking ranking = rank(query, terms, documentId, null, false,
-                Math.max(1, Math.min(limit, MAX_MATCHES_PER_DOCUMENT)), MAX_LOCATIONS_PER_MATCH, searchMode);
+        // Trong một tài liệu: lấy mọi đoạn khớp (không gộp theo tài liệu), số đoạn kẹp trong [1, 50]
+        int matchLimit = Math.max(1, Math.min(limit, MAX_MATCHES_PER_DOCUMENT));
+        Ranking ranking = rank(query, terms, documentId, null, false, matchLimit, MAX_LOCATIONS_PER_MATCH, searchMode);
 
         return DocumentMatchesResponse.builder()
                 .documentId(documentId)
@@ -170,27 +180,33 @@ public class SearchServiceImpl implements SearchService {
                 .searchMode(ranking.mode())
                 .booleanQuery(ranking.booleanQuery())
                 .highlightTerms(terms)
-                .matches(ranking.passages().stream().map(hit -> DocumentMatchesResponse.Match.builder()
-                        .chunkIds(hit.chunkIds())
-                        .matchScore(toPercent(hit.score()))
-                        .pageNumber(hit.pageStart())
-                        .pageEnd(hit.pageEnd())
-                        .chapter(hit.chapter())
-                        .section(hit.section())
-                        .wordStart(hit.wordStart())
-                        .wordEnd(hit.wordEnd())
-                        .snippet(snippetHtml(hit, terms))
-                        .locations(hit.locations())
-                        .build()).toList())
+                .matches(ranking.passages().stream().map(hit -> toMatch(hit, terms)).toList())
+                .build();
+    }
+
+    private static DocumentMatchesResponse.Match toMatch(Passage hit, List<String> terms) {
+        return DocumentMatchesResponse.Match.builder()
+                .chunkIds(hit.chunkIds())
+                .matchScore(toPercent(hit.score()))
+                .pageNumber(hit.pageStart())
+                .pageEnd(hit.pageEnd())
+                .chapter(hit.chapter())
+                .section(hit.section())
+                .wordStart(hit.wordStart())
+                .wordEnd(hit.wordEnd())
+                .snippet(snippetHtml(hit, terms))
+                .locations(hit.locations())
                 .build();
     }
 
     /**
-     * Tim tren Python Worker (Boolean + TF-IDF/vector/hybrid + gop chunk + dinh vi); Worker loi thi du phong Full-Text Search.
+     * Tìm trên Python Worker (Boolean + TF-IDF/vector/hybrid + gộp chunk + định vị); Worker lỗi thì dự phòng Full-Text Search.
      */
     private Ranking rank(String query, List<String> terms, UUID documentId, DocumentFilter filter,
                          boolean bestPerDocument, int limit, int maxLocations, String rawSearchMode) {
         String searchMode = normalizeSearchMode(rawSearchMode);
+
+        // Phạm vi tìm: một tài liệu, các tài liệu qua bộ lọc, hoặc null = toàn kho
         Collection<UUID> allowedDocuments = null;
         if (documentId != null) {
             allowedDocuments = List.of(documentId);
@@ -217,12 +233,14 @@ public class SearchServiceImpl implements SearchService {
             return rankByFullText(terms, documentId, filter, bestPerDocument, limit);
         }
 
+        // Worker trả rỗng/thiếu trường: coi như không có đoạn nào, chế độ TFIDF
         List<TfidfSearchResponse.Passage> passages = response != null && response.getPassages() != null
                 ? response.getPassages() : List.of();
         String mode = response != null && response.getSearchMode() != null ? response.getSearchMode() : MODE_TFIDF;
         return new Ranking(toPassagesWithRetry(passages), mode, response != null && response.isBooleanQuery());
     }
 
+    /** null khi không chỉ định (Worker tự chọn chế độ mặc định); chỉ nhận tfidf / vector / hybrid. */
     private static String normalizeSearchMode(String raw) {
         String mode = blankToNull(raw);
         if (mode == null) {
@@ -236,8 +254,8 @@ public class SearchServiceImpl implements SearchService {
     }
 
     /**
-     * Worker da tra ket qua nen loi o day la loi DB, khong du phong sang Full-Text Search (se mat vi tri highlight).
-     * Ket noi hong da bi pool loai bo nen thu lai mot lan se lay ket noi moi.
+     * Worker đã trả kết quả nên lỗi ở đây là lỗi DB, không dự phòng sang Full-Text Search (sẽ mất vị trí highlight).
+     * Kết nối hỏng đã bị pool loại bỏ nên thử lại một lần sẽ lấy kết nối mới.
      */
     private List<Passage> toPassagesWithRetry(List<TfidfSearchResponse.Passage> passages) {
         try {
@@ -248,6 +266,7 @@ public class SearchServiceImpl implements SearchService {
         }
     }
 
+    /** Dự phòng khi Worker lỗi: Full-Text Search của PostgreSQL trên các chunk (chỉ biết trang). */
     private Ranking rankByFullText(List<String> terms, UUID documentId, DocumentFilter filter,
                                    boolean bestPerDocument, int limit) {
         String tsQuery = SearchTextUtils.toTsQuery(terms);
@@ -261,7 +280,7 @@ public class SearchServiceImpl implements SearchService {
     }
 
     private List<Passage> toPassages(List<TfidfSearchResponse.Passage> passages) {
-        // Chi giu doan cua tai lieu chua bi xoa va ban so van la ban hien hanh (mo hinh co the cu hon DB)
+        // Chỉ giữ đoạn của tài liệu chưa bị xoá và bản số vẫn là bản hiện hành (mô hình có thể cũ hơn DB)
         Map<UUID, DocumentSummary> documents = contentSearchRepository.findDocumentSummaries(
                 passages.stream().map(TfidfSearchResponse.Passage::getDocumentId).distinct().toList(),
                 passages.stream().map(TfidfSearchResponse.Passage::getDigitalCopyId).distinct().toList());
@@ -274,15 +293,17 @@ public class SearchServiceImpl implements SearchService {
                 .toList();
     }
 
+    /** Chunk từ Full-Text Search -> Passage (không có bản số, vị trí từ và vùng highlight). */
     private static Passage fromChunk(ScoredChunk hit) {
-        var c = hit.chunk();
-        return new Passage(c.documentId(), new DocumentSummary(c.title(), c.docType(), c.language(), c.publicationYear()),
-                null, List.of(c.chunkId()), hit.score(), c.pageNumber(), c.pageEnd(), c.chapter(), c.section(),
-                null, null, c.chunkText(), List.of(), List.of());
+        var chunk = hit.chunk();
+        var document = new DocumentSummary(chunk.title(), chunk.docType(), chunk.language(), chunk.publicationYear());
+        return new Passage(chunk.documentId(), document, null, List.of(chunk.chunkId()), hit.score(),
+                chunk.pageNumber(), chunk.pageEnd(), chunk.chapter(), chunk.section(),
+                null, null, chunk.chunkText(), List.of(), List.of());
     }
 
     private static String snippetHtml(Passage passage, List<String> queryTerms) {
-        // Uu tien am tiet thuc su khop do Python dinh vi (da qua tach tu, dong nghia); du phong la tu cua truy van
+        // Ưu tiên âm tiết thực sự khớp do Python định vị (đã qua tách từ, đồng nghĩa); dự phòng là từ của truy vấn
         List<String> terms = passage.highlightTerms().isEmpty() ? queryTerms : passage.highlightTerms();
         int maxChars = passage.wordStart() != null ? SNIPPET_MAX_CHARS : FALLBACK_SNIPPET_CHARS;
         return SearchTextUtils.buildSnippet(passage.snippet(), terms, maxChars);
@@ -304,6 +325,7 @@ public class SearchServiceImpl implements SearchService {
         return list != null ? list : List.of();
     }
 
+    /** Điểm [0, 1] -> phần trăm, làm tròn 1 chữ số thập phân. */
     private static double toPercent(double score) {
         return Math.round(Math.min(1.0, Math.max(0.0, score)) * 1000) / 10.0;
     }

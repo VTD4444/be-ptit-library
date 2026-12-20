@@ -11,15 +11,15 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Tien ich xu ly cau truy van va tao trich doan co highlight cho tim kiem noi dung.
- * Tach tu theo am tiet (khop voi to_tsvector('simple', ...) ma Python Worker dung khi danh chi muc).
+ * Tiện ích xử lý câu truy vấn và tạo trích đoạn có highlight cho tìm kiếm nội dung.
+ * Tách từ theo âm tiết (khớp với to_tsvector('simple', ...) mà Python Worker dùng khi đánh chỉ mục).
  */
 public final class SearchTextUtils {
 
     private static final int MAX_TERMS = 32;
     private static final Pattern TOKEN_SPLIT = Pattern.compile("[^\\p{L}\\p{N}]+");
 
-    // Hu tu tieng Viet pho bien: bo khoi phan keyword de tranh khop tran lan khi truy van la ca doan van
+    // Hư từ phổ biến: bỏ khỏi phần từ khoá để tránh khớp tràn lan khi truy vấn là cả đoạn văn
     private static final Set<String> STOPWORDS = Set.of(
             "và", "là", "của", "có", "các", "những", "được", "trong", "cho", "với", "một", "này", "đó",
             "để", "không", "thì", "ở", "về", "khi", "theo", "từ", "như", "đến", "cũng", "nhưng", "hay",
@@ -29,36 +29,41 @@ public final class SearchTextUtils {
     private SearchTextUtils() {
     }
 
+    /** Chuẩn hoá Unicode NFC và cắt khoảng trắng hai đầu (null -> chuỗi rỗng). */
     public static String normalize(String text) {
         return text == null ? "" : Normalizer.normalize(text, Normalizer.Form.NFC).trim();
     }
 
     /**
-     * Danh sach tu khoa (chu thuong, khong trung lap) dung cho tsquery va highlight.
+     * Danh sách từ khoá (chữ thường, không trùng lặp) dùng cho tsquery và highlight.
+     * Bỏ hư từ; nếu truy vấn chỉ toàn hư từ thì giữ nguyên tất cả.
      */
     public static List<String> extractTerms(String query) {
-        Set<String> all = new LinkedHashSet<>();
+        Set<String> allTokens = new LinkedHashSet<>();
         for (String token : TOKEN_SPLIT.split(normalize(query).toLowerCase(Locale.ROOT))) {
             if (!token.isBlank()) {
-                all.add(token);
+                allTokens.add(token);
             }
         }
-        List<String> meaningful = all.stream().filter(t -> !STOPWORDS.contains(t)).toList();
-        List<String> terms = meaningful.isEmpty() ? new ArrayList<>(all) : meaningful;
+
+        List<String> meaningful = allTokens.stream()
+                .filter(token -> !STOPWORDS.contains(token))
+                .toList();
+        List<String> terms = meaningful.isEmpty() ? new ArrayList<>(allTokens) : meaningful;
         return terms.size() > MAX_TERMS ? terms.subList(0, MAX_TERMS) : terms;
     }
 
     /**
-     * Ghep tu khoa bang toan tu OR: truy van co the la ca doan van, AND se gan nhu khong khop.
-     * ts_rank_cd van uu tien doan chua nhieu tu khoa va dung gan nhau hon.
-     * Token chi gom chu/so nen an toan khi dua vao to_tsquery.
+     * Ghép từ khoá bằng toán tử OR: truy vấn có thể là cả đoạn văn, AND sẽ gần như không khớp.
+     * ts_rank_cd vẫn ưu tiên đoạn chứa nhiều từ khoá và đứng gần nhau hơn.
+     * Token chỉ gồm chữ/số nên an toàn khi đưa vào to_tsquery.
      */
     public static String toTsQuery(List<String> terms) {
         return terms.isEmpty() ? null : String.join(" | ", terms);
     }
 
     /**
-     * Trich doan ~windowSize ky tu chua nhieu tu khoa nhat; noi dung duoc escape HTML truoc khi boc &lt;mark&gt;.
+     * Trích đoạn ~windowSize ký tự chứa nhiều từ khoá nhất; nội dung được escape HTML trước khi bọc &lt;mark&gt;.
      */
     public static String buildSnippet(String text, List<String> terms, int windowSize) {
         if (text == null || text.isBlank()) {
@@ -69,22 +74,35 @@ public final class SearchTextUtils {
             return escapeHtml(truncate(source, 0, windowSize));
         }
 
-        Pattern pattern = termPattern(terms);
-        List<int[]> matches = new ArrayList<>();
-        Matcher m = pattern.matcher(source);
-        while (m.find()) {
-            matches.add(new int[]{m.start(), m.end()});
-        }
+        List<int[]> matches = findMatches(source, terms);
         if (matches.isEmpty()) {
             return escapeHtml(truncate(source, 0, windowSize));
         }
 
-        // Chon cua so chua nhieu lan khop nhat
+        int bestStart = bestWindowStart(matches, windowSize);
+        int start = snippetStart(source, bestStart, windowSize);
+        int end = snippetEnd(source, start, windowSize);
+        return highlight(source, matches, start, end);
+    }
+
+    /** Vị trí [đầu, cuối) của mọi lần khớp từ khoá trong văn bản. */
+    private static List<int[]> findMatches(String source, List<String> terms) {
+        List<int[]> matches = new ArrayList<>();
+        Matcher matcher = termPattern(terms).matcher(source);
+        while (matcher.find()) {
+            matches.add(new int[]{matcher.start(), matcher.end()});
+        }
+        return matches;
+    }
+
+    /** Điểm bắt đầu của cửa sổ dài windowSize chứa nhiều lần khớp nhất. */
+    private static int bestWindowStart(List<int[]> matches, int windowSize) {
         int bestStart = matches.get(0)[0];
         int bestCount = 0;
         for (int i = 0; i < matches.size(); i++) {
+            int windowEnd = matches.get(i)[0] + windowSize;
             int count = 0;
-            for (int j = i; j < matches.size() && matches.get(j)[1] <= matches.get(i)[0] + windowSize; j++) {
+            for (int j = i; j < matches.size() && matches.get(j)[1] <= windowEnd; j++) {
                 count++;
             }
             if (count > bestCount) {
@@ -92,18 +110,35 @@ public final class SearchTextUtils {
                 bestStart = matches.get(i)[0];
             }
         }
+        return bestStart;
+    }
 
+    /** Lùi lại 1/5 cửa sổ trước lần khớp đầu để có ngữ cảnh, rồi căn về đầu một từ. */
+    private static int snippetStart(String source, int bestStart, int windowSize) {
         int start = Math.max(0, bestStart - windowSize / 5);
         if (start > 0) {
             int space = source.indexOf(' ', start);
-            start = space >= 0 && space < bestStart ? space + 1 : start;
+            if (space >= 0 && space < bestStart) {
+                start = space + 1;
+            }
         }
+        return start;
+    }
+
+    /** Cuối trích đoạn: start + windowSize, căn về cuối một từ. */
+    private static int snippetEnd(String source, int start, int windowSize) {
         int end = Math.min(source.length(), start + windowSize);
         if (end < source.length()) {
             int space = source.lastIndexOf(' ', end);
-            end = space > start ? space : end;
+            if (space > start) {
+                end = space;
+            }
         }
+        return end;
+    }
 
+    /** Ghép trích đoạn source[start, end): escape HTML và bọc &lt;mark&gt; quanh các lần khớp nằm trọn bên trong. */
+    private static String highlight(String source, List<int[]> matches, int start, int end) {
         StringBuilder sb = new StringBuilder();
         if (start > 0) {
             sb.append("… ");
@@ -126,6 +161,7 @@ public final class SearchTextUtils {
         return sb.toString();
     }
 
+    /** Regex khớp nguyên từ, không phân biệt hoa thường; từ dài thử trước để ưu tiên khớp dài nhất. */
     private static Pattern termPattern(List<String> terms) {
         String alternatives = terms.stream()
                 .sorted((a, b) -> b.length() - a.length())
@@ -135,6 +171,7 @@ public final class SearchTextUtils {
                 Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     }
 
+    /** Cắt văn bản còn khoảng length ký tự tính từ start, dừng ở ranh giới từ và thêm " …". */
     private static String truncate(String text, int start, int length) {
         if (text.length() <= start + length) {
             return text.substring(start);

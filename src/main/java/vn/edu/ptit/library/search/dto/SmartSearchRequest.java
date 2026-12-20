@@ -17,19 +17,19 @@ import lombok.Setter;
 @AllArgsConstructor
 public class SmartSearchRequest {
 
-    // Doan van ban hoac cau hoi
+    // Đoạn văn bản hoặc câu hỏi
     @NotBlank(message = "Cau truy van khong duoc de trong")
     @Size(max = 2000, message = "Cau truy van toi da 2000 ky tu")
     private String query;
 
-    // Bo loc (tuy chon)
+    // Bộ lọc (tuỳ chọn)
     private String language;
     private String docType;
     private Long departmentId;
     private String authorName;
     private Integer publicationYear;
 
-    // Tuy chon: tfidf | vector | hybrid. Bo trong thi dung SEARCH_MODE cua worker
+    // Tuỳ chọn: tfidf | vector | hybrid. Bỏ trống thì dùng SEARCH_MODE của worker
     private String searchMode;
 
     @Builder.Default

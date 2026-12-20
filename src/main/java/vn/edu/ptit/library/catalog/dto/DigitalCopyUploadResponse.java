@@ -21,11 +21,11 @@ public class DigitalCopyUploadResponse {
     private String fileName;
     private Long fileSize;
 
-    // Trang thai luu tep: STORED khi tep da ghi xuong storage thanh cong
+    // Trạng thái lưu tệp: STORED khi tệp đã ghi xuống storage thành công
     private String fileStatus;
     private String processingStatus;
 
-    // ID tien trinh boc tach ngam, dung cho GET /api/admin/digital-copies/processing-status
+    // ID tiến trình bóc tách ngầm, dùng cho GET /api/admin/digital-copies/processing-status
     private Long jobId;
     private String jobStatus;
 }

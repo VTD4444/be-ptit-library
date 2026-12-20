@@ -13,9 +13,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Truy van phuc vu tim kiem noi dung tren search_document_chunks.
- * Tim kiem TF-IDF + dinh vi chay o Python Worker; o day chi loc tai lieu, lay thong tin hien thi va Full-Text Search du phong.
- * SQL dung dong vi cac bo loc deu la tuy chon.
+ * Truy vấn phục vụ tìm kiếm nội dung trên search_document_chunks.
+ * Tìm kiếm TF-IDF + định vị chạy ở Python Worker; ở đây chỉ lọc tài liệu, lấy thông tin hiển thị và Full-Text Search dự phòng.
+ * SQL dựng động vì các bộ lọc đều là tuỳ chọn.
  */
 @Repository
 @RequiredArgsConstructor
@@ -41,6 +41,7 @@ public class ContentSearchRepository {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
+    /** Bộ lọc tài liệu; trường null = không lọc theo trường đó. */
     public record DocumentFilter(
             String language,
             String docType,
@@ -61,6 +62,7 @@ public class ContentSearchRepository {
         }
     }
 
+    /** Một chunk kèm thông tin tài liệu chứa nó. */
     public record ChunkRow(
             UUID chunkId,
             UUID documentId,
@@ -83,7 +85,7 @@ public class ContentSearchRepository {
     }
 
     /**
-     * ID cac tai lieu co ban so hien hanh thoa man bo loc (ngon ngu, dang tai lieu, nganh hoc).
+     * ID các tài liệu có bản số hiện hành thoả mãn bộ lọc (ngôn ngữ, dạng tài liệu, ngành học, tác giả, năm).
      */
     public List<UUID> findDocumentIds(DocumentFilter filter) {
         MapSqlParameterSource params = new MapSqlParameterSource();
@@ -94,7 +96,7 @@ public class ContentSearchRepository {
     }
 
     /**
-     * Thong tin hien thi cua cac tai lieu; bo qua tai lieu da xoa hoac ban so khong con la ban hien hanh.
+     * Thông tin hiển thị của các tài liệu; bỏ qua tài liệu đã xoá hoặc bản số không còn là bản hiện hành.
      */
     public Map<UUID, DocumentSummary> findDocumentSummaries(Collection<UUID> documentIds, Collection<UUID> digitalCopyIds) {
         if (documentIds.isEmpty()) {
@@ -119,13 +121,14 @@ public class ContentSearchRepository {
     }
 
     /**
-     * Full-Text Search du phong khi Python Worker khong san sang. Diem ts_rank_cd chuan hoa 32 nam trong [0, 1).
+     * Full-Text Search dự phòng khi Python Worker không sẵn sàng. Điểm ts_rank_cd chuẩn hoá 32 nằm trong [0, 1).
      */
     public List<ScoredChunk> searchFullText(String tsQuery, Long configId, UUID documentId, DocumentFilter filter,
                                             boolean bestChunkPerDocument, int limit) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("tsq", tsQuery)
                 .addValue("limit", limit);
+        // Điều kiện WHERE: khớp tsquery, đúng cấu hình chỉ mục đang bật, (tuỳ chọn) một tài liệu, bộ lọc
         StringBuilder where = new StringBuilder(" AND c.fts_tokens @@ to_tsquery('simple', :tsq)");
         if (configId != null) {
             where.append(" AND c.search_config_id = :configId");
@@ -146,6 +149,7 @@ public class ContentSearchRepository {
                 JOIN public.digital_copies dc ON dc.id = c.digital_copy_id AND dc.is_current = true
                 WHERE 1 = 1%s
                 """.formatted(CHUNK_COLUMNS, where);
+        // bestChunkPerDocument: mỗi tài liệu chỉ giữ chunk điểm cao nhất (DISTINCT ON), rồi xếp lại theo điểm
         String sql = bestChunkPerDocument
                 ? "SELECT * FROM (SELECT DISTINCT ON (r.document_id) * FROM (" + ranked + ") r"
                   + " ORDER BY r.document_id, r.score DESC) b ORDER BY b.score DESC LIMIT :limit"
@@ -155,6 +159,7 @@ public class ContentSearchRepository {
                 (rs, rowNum) -> new ScoredChunk(CHUNK_ROW_MAPPER.mapRow(rs, rowNum), rs.getDouble("score")));
     }
 
+    /** Phần SQL " AND ..." của bộ lọc tài liệu (bảng documents đặt bí danh d); thêm tham số vào params. */
     private static String documentFilterSql(DocumentFilter filter, MapSqlParameterSource params) {
         if (filter == null) {
             return "";

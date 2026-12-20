@@ -71,6 +71,7 @@ public class AuthorServiceImpl implements AuthorService {
     public void deleteAuthor(Long id) {
         Author author = getAuthorOrThrow(id);
 
+        // Chỉ xoá được tác giả chưa gắn với tài liệu nào
         if (documentAuthorRepository.countByAuthorId(id) > 0) {
             throw new AppException(ErrorCode.INVALID_REQUEST, "Tác giả đang gắn với tài liệu, không thể xóa");
         }
@@ -83,6 +84,7 @@ public class AuthorServiceImpl implements AuthorService {
                 .orElseThrow(() -> new AppException(ErrorCode.AUTHOR_NOT_FOUND));
     }
 
+    /** Cắt hai đầu và gộp khoảng trắng liên tiếp thành một. */
     private String normalizeName(String name) {
         return name.trim().replaceAll("\\s+", " ");
     }

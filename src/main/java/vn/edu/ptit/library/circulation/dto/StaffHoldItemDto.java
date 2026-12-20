@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * Mot luot dat truoc trong danh sach quan ly cua thu thu (GET /api/holds).
+ * Một lượt đặt trước trong danh sách quản lý của thủ thư (GET /api/holds).
  */
 @Getter
 @Setter
@@ -38,7 +38,7 @@ public class StaffHoldItemDto {
     private String email;
     private String phone;
 
-    /** Ban sach dang giu (READY_FOR_PICKUP). */
+    /** Bản sách đang giữ (READY_FOR_PICKUP). */
     private String barcode;
     private String shelfLocation;
 }

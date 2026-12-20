@@ -16,14 +16,14 @@ import java.util.UUID;
 public class TfidfSearchResponse {
 
     private boolean booleanQuery;
-    // Che do worker thuc su da dung: TFIDF | VECTOR | HYBRID
+    // Chế độ worker thực sự đã dùng: TFIDF | VECTOR | HYBRID
     private String searchMode;
-    // Sap xep theo diem giam dan
+    // Sắp xếp theo điểm giảm dần
     private List<Passage> passages;
     private int indexedChunks;
 
     /**
-     * Doan van ban thong nhat: cac chunk goi nhau cung khop duoc gop lai thanh mot khoang tu [wordStart, wordEnd).
+     * Đoạn văn bản thống nhất: các chunk gối nhau cùng khớp được gộp lại thành một khoảng từ [wordStart, wordEnd).
      */
     @Getter
     @Setter
@@ -33,7 +33,7 @@ public class TfidfSearchResponse {
         private UUID documentId;
         private UUID digitalCopyId;
         private List<UUID> chunkIds;
-        // Diem cao nhat trong cac chunk cua doan, trong [0, 1]: cosine (tfidf, vector) hoac RRF da chuan hoa (hybrid)
+        // Điểm cao nhất trong các chunk của đoạn, trong [0, 1]: cosine (tfidf, vector) hoặc RRF đã chuẩn hoá (hybrid)
         private double score;
         private Integer wordStart;
         private Integer wordEnd;
@@ -41,10 +41,10 @@ public class TfidfSearchResponse {
         private Integer pageEnd;
         private String chapter;
         private String section;
-        // Van ban thuan (chua escape) quanh vung khop
+        // Văn bản thuần (chưa escape) quanh vùng khớp
         private String snippet;
         private List<TextLocationDto> locations;
-        // Cac am tiet thuc su khop trong van ban, dung de boc <mark> cho trich doan
+        // Các âm tiết thực sự khớp trong văn bản, dùng để bọc <mark> cho trích đoạn
         private List<String> highlightTerms;
     }
 }

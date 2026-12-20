@@ -35,7 +35,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PhysicalCopyServiceImpl implements PhysicalCopyService {
 
-    // Trang thai do nghiep vu luu thong (muon/giu cho) quan ly, khong cho dat tay qua API bien muc
+    // Trạng thái do nghiệp vụ lưu thông (mượn/giữ chỗ) quản lý, không cho đặt tay qua API biên mục
     private static final Set<String> CIRCULATION_STATUSES = Set.of(
             PhysicalCopyStatus.BORROWED.name(), PhysicalCopyStatus.RESERVED.name());
 
@@ -91,6 +91,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
         Document document = catalogService.getDocumentEntityOrThrow(request.getDocumentId());
         checkDuplicateBarcode(request.getBarcode(), null);
 
+        // Bản mới chỉ được ở trạng thái kho (mặc định AVAILABLE), không được đặt sẵn đang mượn/giữ
         String status = parseStatus(request.getStatus());
         if (status != null && CIRCULATION_STATUSES.contains(status)) {
             throw new AppException(ErrorCode.INVALID_REQUEST,
@@ -139,6 +140,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
             copy.setIsBorrowable(request.getIsBorrowable());
         }
 
+        // Không đặt tay sang/ra khỏi trạng thái đang mượn/đang giữ: việc đó thuộc nghiệp vụ mượn trả
         String status = parseStatus(request.getStatus());
         if (status != null && !status.equals(copy.getStatus())) {
             if (CIRCULATION_STATUSES.contains(status) || CIRCULATION_STATUSES.contains(copy.getStatus())) {
@@ -163,6 +165,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
         PhysicalCopy copy = physicalCopyRepository.findById(id)
                 .orElseThrow(() -> new AppException(ErrorCode.PHYSICAL_COPY_NOT_FOUND));
 
+        // Đang mượn/giữ: theo trạng thái, theo lượt mượn chưa trả, hoặc theo lượt đặt trước đang chờ nhận
         boolean onLoan = CIRCULATION_STATUSES.contains(copy.getStatus())
                 || circulationRepository.findByPhysicalCopyIdAndReturnDateIsNull(id).isPresent()
                 || holdQueueRepository.findByPhysicalCopyIdAndStatus(id, HoldStatus.READY_FOR_PICKUP.name()).isPresent();
@@ -175,6 +178,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
         physicalCopyRepository.save(copy);
     }
 
+    /** Báo lỗi nếu mã vạch đã thuộc một bản khác (currentCopyId = bản đang sửa, null khi tạo mới). */
     private void checkDuplicateBarcode(String barcode, UUID currentCopyId) {
         physicalCopyRepository.findByBarcode(barcode.trim())
                 .filter(existing -> !existing.getId().equals(currentCopyId))
@@ -183,6 +187,7 @@ public class PhysicalCopyServiceImpl implements PhysicalCopyService {
                 });
     }
 
+    /** Tên trạng thái chuẩn hoá (chữ hoa); null nếu bỏ trống. */
     private String parseStatus(String status) {
         if (!StringUtils.hasText(status)) {
             return null;

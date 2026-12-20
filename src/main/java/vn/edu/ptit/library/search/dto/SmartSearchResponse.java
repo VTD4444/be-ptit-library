@@ -18,9 +18,9 @@ public class SmartSearchResponse {
 
     private String query;
 
-    // TFIDF: TF-IDF + cosine tren Python Worker; KEYWORD_ONLY: Worker khong san sang, du phong Full-Text Search
+    // TFIDF: TF-IDF + cosine trên Python Worker; KEYWORD_ONLY: Worker không sẵn sàng, dự phòng Full-Text Search
     private String searchMode;
-    // Truy van co dung toan tu Boolean (AND, OR, NOT, "cum tu") de loc tai lieu
+    // Truy vấn có dùng toán tử Boolean (AND, OR, NOT, "cụm từ") để lọc tài liệu
     private boolean booleanQuery;
     private List<String> highlightTerms;
     private List<Item> results;
@@ -37,13 +37,13 @@ public class SmartSearchResponse {
         private String language;
         private Integer publicationYear;
 
-        // Diem khop noi dung (%) = do tuong dong cosine x 100, lam tron 1 chu so thap phan
+        // Điểm khớp nội dung (%) = độ tương đồng cosine x 100, làm tròn 1 chữ số thập phân
         private double matchScore;
 
-        // Trich doan chua ngu canh khop nhat (HTML da escape, tu khoa boc trong <mark>)
+        // Trích đoạn chứa ngữ cảnh khớp nhất (HTML đã escape, từ khoá bọc trong <mark>)
         private String snippet;
 
-        // Doan khop nhat (cac chunk goi nhau da duoc gop) va vi tri cua no
+        // Đoạn khớp nhất (các chunk gối nhau đã được gộp) và vị trí của nó
         private UUID digitalCopyId;
         private List<UUID> chunkIds;
         private Integer pageNumber;

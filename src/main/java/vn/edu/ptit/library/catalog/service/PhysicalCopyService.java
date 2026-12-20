@@ -14,6 +14,6 @@ public interface PhysicalCopyService {
 
     PhysicalCopyDto updateCopy(UUID id, PhysicalCopyRequestDto request);
 
-    /** Xoa mem ban sach giay; tu choi khi ban dang duoc muon hoac dang giu cho ban doc. */
+    /** Xoá mềm bản sách giấy; từ chối khi bản đang được mượn hoặc đang giữ cho bạn đọc. */
     void deleteCopy(UUID id);
 }

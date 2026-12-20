@@ -258,6 +258,7 @@ public class CatalogServiceImpl implements CatalogService {
         Document doc = getDocumentEntityOrThrow(id);
         List<PhysicalCopy> copies = physicalCopyRepository.findByDocumentId(id);
 
+        // Không xoá đầu sách còn bản đang được mượn; xoá được thì xoá mềm cả các bản giấy
         boolean hasBorrowedCopy = copies.stream()
                 .anyMatch(c -> PhysicalCopyStatus.BORROWED.name().equals(c.getStatus()));
         if (hasBorrowedCopy) {
@@ -271,6 +272,7 @@ public class CatalogServiceImpl implements CatalogService {
         documentRepository.save(doc);
     }
 
+    /** Chép các trường biên mục từ yêu cầu vào tài liệu; ảnh bìa được ghi cả vào metadata.coverUrl. */
     private void applyRequest(Document doc, DocumentRequestDto request) {
         doc.setTitle(request.getTitle().trim());
         doc.setIsbn(trimToNull(request.getIsbn()));
@@ -296,6 +298,7 @@ public class CatalogServiceImpl implements CatalogService {
         doc.setMetadata(metadata);
     }
 
+    /** Báo lỗi nếu ISBN đã thuộc tài liệu khác (currentDocumentId = tài liệu đang sửa, null khi tạo mới). */
     private void checkDuplicateIsbn(String isbn, UUID currentDocumentId) {
         if (!StringUtils.hasText(isbn)) {
             return;
@@ -308,6 +311,10 @@ public class CatalogServiceImpl implements CatalogService {
                 });
     }
 
+    /**
+     * Ghi lại danh sách tác giả theo thứ tự nhập: xoá liên kết cũ, chuẩn hoá khoảng trắng, bỏ trùng;
+     * tác giả chưa có (so tên không phân biệt hoa thường) thì tạo mới.
+     */
     private void saveAuthors(Document doc, List<String> authorNames) {
         documentAuthorRepository.deleteByDocumentId(doc.getId());
         documentAuthorRepository.flush();
@@ -335,6 +342,7 @@ public class CatalogServiceImpl implements CatalogService {
         }
     }
 
+    /** Ghi lại danh sách ngành học của tài liệu (xoá liên kết cũ rồi thêm lại). */
     private void saveDepartments(Document doc, List<Long> departmentIds) {
         documentDepartmentRepository.deleteByDocumentId(doc.getId());
         documentDepartmentRepository.flush();
@@ -364,6 +372,7 @@ public class CatalogServiceImpl implements CatalogService {
                 .toList();
     }
 
+    /** Ảnh bìa: ưu tiên cột cover_url, dự phòng metadata.coverUrl (dữ liệu cũ). */
     private String getCoverUrl(Document doc) {
         if (StringUtils.hasText(doc.getCoverUrl())) {
             return doc.getCoverUrl();

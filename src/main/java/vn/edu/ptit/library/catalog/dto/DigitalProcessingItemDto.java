@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * Mot ban so PDF kem tien trinh boc tach gan nhat (GET /api/admin/digital-copies).
+ * Một bản số PDF kèm tiến trình bóc tách gần nhất (GET /api/admin/digital-copies).
  */
 @Getter
 @Setter
@@ -33,7 +33,7 @@ public class DigitalProcessingItemDto {
     private OffsetDateTime uploadedAt;
     private String uploadedBy;
 
-    /** Tien trinh boc tach gan nhat (null neu ban so duoc nap ngoai he thong hang doi). */
+    /** Tiến trình bóc tách gần nhất (null nếu bản số được nạp ngoài hệ thống hàng đợi). */
     private Long jobId;
     private String jobStatus;
     private Integer attempts;

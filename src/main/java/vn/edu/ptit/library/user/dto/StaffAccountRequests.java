@@ -6,7 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import vn.edu.ptit.library.common.enums.UserRole;
 
-/** Yeu cau cua API quan ly tai khoan nhan vien (thu thu, quan tri vien). */
+/** Yêu cầu của API quản lý tài khoản nhân viên (thủ thư, quản trị viên). */
 public final class StaffAccountRequests {
     private StaffAccountRequests() {
     }
@@ -33,7 +33,7 @@ public final class StaffAccountRequests {
     public record ResetPassword(@NotBlank @Size(min = 8, max = 72) String password) {
     }
 
-    /** Nguoi dung tu doi mat khau: phai nhap dung mat khau hien tai. */
+    /** Người dùng tự đổi mật khẩu: phải nhập đúng mật khẩu hiện tại. */
     public record ChangeOwnPassword(
             @NotBlank String currentPassword,
             @NotBlank @Size(min = 8, max = 72) String newPassword) {

@@ -10,7 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * Mot luot dat truoc cua ban doc dang dang nhap (GET /api/users/me/holds).
+ * Một lượt đặt trước của bạn đọc đang đăng nhập (GET /api/users/me/holds).
  */
 @Getter
 @Setter
@@ -28,16 +28,16 @@ public class MyHoldItemDto {
 
     /** WAITING, READY_FOR_PICKUP, FULFILLED, EXPIRED, CANCELLED. */
     private String status;
-    /** Vi tri trong hang cho; chi co y nghia khi status = WAITING. */
+    /** Vị trí trong hàng chờ; chỉ có ý nghĩa khi status = WAITING. */
     private Integer queuePosition;
     private OffsetDateTime requestDate;
-    /** Ngay du kien co sach (chi tinh cho WAITING). */
+    /** Ngày dự kiến có sách (chỉ tính cho WAITING). */
     private OffsetDateTime estimatedAvailableDate;
 
-    /** Thoi diem sach duoc giu cho ban doc va han cuoi den nhan (READY_FOR_PICKUP). */
+    /** Thời điểm sách được giữ cho bạn đọc và hạn cuối đến nhận (READY_FOR_PICKUP). */
     private OffsetDateTime readyDate;
     private OffsetDateTime pickupDeadline;
-    /** Ban sach dang duoc giu (READY_FOR_PICKUP). */
+    /** Bản sách đang được giữ (READY_FOR_PICKUP). */
     private String barcode;
     private String callNumber;
     private String shelfLocation;

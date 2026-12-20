@@ -16,7 +16,7 @@ import java.util.Map;
 @AllArgsConstructor
 public class DigitalProcessingListResponse {
 
-    /** So ban so theo processing_status tren toan he thong (khong phu thuoc bo loc). */
+    /** Số bản số theo processing_status trên toàn hệ thống (không phụ thuộc bộ lọc). */
     private Map<String, Long> statusCounts;
     private PageResponse<DigitalProcessingItemDto> page;
 }

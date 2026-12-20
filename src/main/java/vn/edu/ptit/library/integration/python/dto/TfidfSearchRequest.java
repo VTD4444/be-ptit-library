@@ -16,19 +16,19 @@ import java.util.UUID;
 @AllArgsConstructor
 public class TfidfSearchRequest {
 
-    // Cau hoi / doan van, hoac truy van Boolean: AND, OR, NOT, "cum tu", ( )
+    // Câu hỏi / đoạn văn, hoặc truy vấn Boolean: AND, OR, NOT, "cụm từ", ( )
     private String query;
     private int limit;
 
-    // true: moi tai lieu chi lay doan khop nhat; false: tat ca doan khop (vi tri trong mot tai lieu)
+    // true: mỗi tài liệu chỉ lấy đoạn khớp nhất; false: tất cả đoạn khớp (vị trí trong một tài liệu)
     private boolean bestPerDocument;
 
-    // null => tim tren toan kho; co gia tri => chi tim trong nhung tai lieu nay
+    // null => tìm trên toàn kho; có giá trị => chỉ tìm trong những tài liệu này
     private Collection<UUID> documentIds;
 
     private double minScore;
     private int maxLocations;
 
-    // tfidf | vector | hybrid; null => dung SEARCH_MODE cua worker
+    // tfidf | vector | hybrid; null => dùng SEARCH_MODE của worker
     private String searchMode;
 }
