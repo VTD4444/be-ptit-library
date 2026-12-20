@@ -35,7 +35,7 @@ DEFAULT_OVERLAP = int(os.getenv("DEFAULT_OVERLAP", "40"))
 # Cat tia tu dien (XLVB muc 1.4)
 TFIDF_MIN_DF = int(os.getenv("TFIDF_MIN_DF", "3"))
 TFIDF_MAX_DF = float(os.getenv("TFIDF_MAX_DF", "0.5"))
-TFIDF_MAX_FEATURES = int(os.getenv("TFIDF_MAX_FEATURES", "200000"))
+TFIDF_MAX_FEATURES = int(os.getenv("TFIDF_MAX_FEATURES", "300000"))
 
 # So chunk ung vien lay theo cosine truoc khi gop cac chunk goi nhau thanh doan
 SEARCH_CANDIDATE_CHUNKS = int(os.getenv("SEARCH_CANDIDATE_CHUNKS", "300"))
