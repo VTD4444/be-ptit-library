@@ -209,27 +209,29 @@ def build_from_db(search_config_id: int | None) -> TfidfIndex:
     chunk_copy: list[int] = []
     token_lists: list[list[str]] = []
     inverted: dict[str, set[int]] = defaultdict(set)
-    # copy_id -> (dữ liệu vị trí hoặc None, chunk_id -> vị trí chunk trong dữ liệu đó)
-    loaded: dict[str, tuple[copy_store.CopyData | None, dict[str, int]]] = {}
+    # SQL đã ORDER BY c.digital_copy_id, c.chunk_index nên chỉ giữ đúng 1 CopyData tại một thời điểm
+    # thay vì giữ cả 275 bản trong RAM (tránh MemoryError khi rebuild).
+    active_copy_id: str | None = None
+    active_data: copy_store.CopyData | None = None
+    active_positions: dict[str, int] = {}
 
     for chunk_id, document_id, copy_id, chunk_text in rows:
-        # Gặp bản số lần đầu: đăng ký và đưa toàn bộ term của nó vào inverted file
-        if copy_id not in copy_index:
-            copy_index[copy_id] = len(copies)
-            copies.append({"copyId": copy_id, "documentId": document_id})
-            data = copy_store.load(copy_id)
-            chunk_positions = {cid: i for i, cid in enumerate(data.chunk_ids)} if data else {}
-            loaded[copy_id] = (data, chunk_positions)
-            if data is not None:
-                for term in canonical_terms(data.terms):
-                    inverted[term].add(copy_index[copy_id])
+        if copy_id != active_copy_id:
+            active_copy_id = copy_id
+            active_data = copy_store.read_uncached(copy_id)
+            active_positions = {cid: i for i, cid in enumerate(active_data.chunk_ids)} if active_data else {}
+            if copy_id not in copy_index:
+                copy_index[copy_id] = len(copies)
+                copies.append({"copyId": copy_id, "documentId": document_id})
+                if active_data is not None:
+                    for term in canonical_terms(active_data.terms):
+                        inverted[term].add(copy_index[copy_id])
 
-        data, chunk_positions = loaded[copy_id]
-        if chunk_id in chunk_positions:
+        if active_data is not None and chunk_id in active_positions:
             # Lấy token từ positional index: không phải tách từ lại
-            i = chunk_positions[chunk_id]
-            token_ids = data.token_range(data.chunk_starts[i], data.chunk_ends[i])
-            tokens = [data.terms[t] for t in token_ids]
+            i = active_positions[chunk_id]
+            token_ids = active_data.token_range(active_data.chunk_starts[i], active_data.chunk_ends[i])
+            tokens = [active_data.terms[t] for t in token_ids]
         else:
             # Bản số chưa có dữ liệu vị trí (vd: bóc tách trên máy khác): tiền xử lý lại từ chunk_text
             tokens = preprocess(chunk_text)
@@ -239,6 +241,9 @@ def build_from_db(search_config_id: int | None) -> TfidfIndex:
         chunk_ids.append(chunk_id)
         chunk_copy.append(copy_index[copy_id])
         token_lists.append(tokens)
+
+    active_data = None
+    active_positions = {}
 
     vectorizer = _fit(token_lists)
     matrix = vectorizer.transform(token_lists).tocsr()

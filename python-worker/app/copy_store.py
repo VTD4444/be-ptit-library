@@ -153,6 +153,18 @@ def _read(path) -> CopyData:
         return CopyData.from_json(json.load(f))
 
 
+def read_uncached(copy_id: str) -> CopyData | None:
+    """Đọc dữ liệu vị trí một lần mà không giữ trong bộ đệm LRU (dùng khi duyệt tuần tự toàn kho)."""
+    path = _path(copy_id)
+    try:
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    data = _read(path)
+    _layouts[copy_id] = (mtime, _layout_of(data))
+    return data
+
+
 def layout(copy_id: str) -> dict[str, ChunkLayout] | None:
     """Bố cục chunk của bản số (chunk_id -> ChunkLayout); None nếu bản số chưa có dữ liệu vị trí."""
     try:

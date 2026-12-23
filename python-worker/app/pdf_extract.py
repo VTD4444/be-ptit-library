@@ -530,7 +530,10 @@ def extract(path: str) -> ExtractionResult:
         pages: list[list[_Line]] = []
         tcvn3_doc = _is_tcvn3_document(doc)
         for index, page in enumerate(doc):
-            label = page.get_label() if hasattr(page, "get_label") else ""
+            try:
+                label = page.get_label() if hasattr(page, "get_label") else ""
+            except Exception:
+                label = ""
             if label:
                 labels[index + 1] = label
             sizes.append((round(page.rect.width, 1), round(page.rect.height, 1)))
