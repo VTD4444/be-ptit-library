@@ -1,15 +1,15 @@
 spring:
   config:
-    import: optional:file:.env[.properties]
+    import: optional:file:.env[.properties],optional:file:Backend/.env[.properties]
   application:
     name: smart-library-backend
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0}
-    username: ${DB_USERNAME:postgres.pzommhbckoubtsihscsx}
-    password: ${DB_PASSWORD:Whendoihave@}
+    url: ${DB_URL:}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
@@ -24,7 +24,7 @@ spring:
     open-in-view: false
     show-sql: false
     hibernate:
-      # Su dung schema co san tren Supabase PostgreSQL, khong tu dong sua doi DDL
+      # Su dung schema co san tren PostgreSQL, khong tu dong sua doi DDL
       ddl-auto: none
     properties:
       hibernate:
@@ -63,7 +63,7 @@ app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:8443,http://127.0.0.1:8443}
   jwt:
-    secret: ${JWT_SECRET:cHRpdC1zbWFydC1saWJyYXJ5LXNlY3JldC1rZXktMjAyNi12ZXJ5LWxvbmctYW5kLXNlY3VyZS1rZXk=}
+    secret: ${JWT_SECRET:}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
     refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
   microsoft:
