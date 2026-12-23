@@ -117,6 +117,15 @@ class ConfigurationApiTest {
         verify(search).activate(1L);
     }
 
+    @Test
+    void deletingPolicyReturnsExplicitNullData() throws Exception {
+        mvc.perform(delete("/api/admin/policies/1").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+        verify(circulation).deletePolicy(1L);
+    }
+
     @ParameterizedTest
     @CsvSource({"loanDays,0", "maxLoans,-1", "maxRenewals,-1", "holdExpiryDays,-1", "loanDays,null"})
     void invalidPolicyNumbers(String field, String value) throws Exception {
